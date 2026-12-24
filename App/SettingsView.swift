@@ -108,7 +108,7 @@ private struct ProviderRow: View {
                     .background(provider == .openRouter ? Color.blue : Color.indigo, in: .rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(provider.rawValue)
-                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : provider == .cloudflare ? "نموذج تحكم مستقل" : "تفريغ مباشر اختياري")
+                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : provider == .cloudflare ? "التحكم وتفريغ الصوت" : "تفريغ مباشر اختياري")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -7,6 +7,34 @@ final class OpenRouterSpeechTests: XCTestCase {
     private let silence = Data(repeating: 0, count: 16_000)
     private let speech = audio(6_400)
 
+    func testCloudflareWhisperUsesSameAccountOnlyAndEmitsCommands() async throws {
+        let session = TranscriptionStub.session(cloudflare: true)
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar"))
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .whisperTurbo, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + silence + speech + silence + speech + silence)
+        try await eventually { recorder.finished }
+        XCTAssertEqual(recorder.utterances, ["افتح الكيبورد"])
+        XCTAssertEqual(recorder.failures.count, 1)
+        XCTAssertTrue(recorder.failures[0].contains("429"))
+        let request = try XCTUnwrap(TranscriptionStub.requests.first)
+        XCTAssertEqual(request.url?.host, "api.cloudflare.com")
+        XCTAssertTrue(request.url?.path.hasSuffix("/ai/run/@cf/openai/whisper-large-v3-turbo") == true)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fake")
+        let stream = try XCTUnwrap(request.httpBodyStream ?? request.httpBody.map(InputStream.init(data:)))
+        stream.open()
+        defer { stream.close() }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? [String: Any])
+        XCTAssertEqual(body["language"] as? String, "ar")
+        XCTAssertEqual(body["task"] as? String, "transcribe")
+        let decoded = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(body["audio"] as? String)))
+        XCTAssertEqual(decoded.dropFirst(44), speech + silence)
+        XCTAssertNil(CloudflareTranscription(accountID: "https://other.example", language: "ar"))
+        XCTAssertThrowsError(try CloudflareTranscription.text(from: Data(#"{"success":false,"result":{"text":"unexpected"}}"#.utf8)))
+    }
+
     func testClipBoundariesAndWAVAcrossOddSizedBuffers() throws {
         var recorder = CommandAudio()
         let input = silence + speech + silence + speech + silence
@@ -130,16 +158,18 @@ private final class TranscriptionStub: URLProtocol {
     private static let lock = NSLock()
     private static var received: [URLRequest] = []
     private static var hang = false
+    private static var cloudflare = false
     private static var stopped = false
 
     static var requests: [URLRequest] { lock.withLock { received } }
     static var cancelled: Bool { lock.withLock { stopped } }
 
-    static func session(hang: Bool = false) -> URLSession {
+    static func session(hang: Bool = false, cloudflare: Bool = false) -> URLSession {
         lock.withLock {
             received = []
             stopped = false
             self.hang = hang
+            self.cloudflare = cloudflare
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Self.self]
@@ -157,7 +187,12 @@ private final class TranscriptionStub: URLProtocol {
         guard index != 0 else { return }
         let response = HTTPURLResponse(url: request.url!, statusCode: index == 3 ? 429 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        let body = index == 1 ? #"{"text":" "}"# : #"{"text":" Go home "}"#
+        let body: String
+        if Self.lock.withLock({ Self.cloudflare }) {
+            body = index == 1 ? #"{"success":true,"result":{"text":" "}}"# : #"{"success":true,"result":{"text":" افتح الكيبورد "}}"#
+        } else {
+            body = index == 1 ? #"{"text":" "}"# : #"{"text":" Go home "}"#
+        }
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }

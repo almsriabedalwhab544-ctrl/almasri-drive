@@ -295,6 +295,13 @@ final class SessionController: ObservableObject {
             }
         case .apple:
             speechName = "apple"
+        case .cloudflareWhisper:
+            guard let key = SecretStore.get(.cloudflare) else { throw Failure.missingKey("Cloudflare") }
+            guard CloudflareSettings.endpoint != nil,
+                  let account = UserDefaults.standard.string(forKey: CloudflareSettings.accountKey) else { throw Failure.missingKey("Cloudflare Account ID") }
+            recognizer = try OpenRouterSpeechRecognizer(cloudflareAPIKey: key, accountID: account,
+                                                        language: speechLanguage.isArabic ? "ar" : "en")
+            speechName = "Cloudflare Whisper Turbo"
         case .openRouter(let model):
             guard let key = SecretStore.get(.openrouter) else { throw Failure.missingKey("OpenRouter") }
             recognizer = OpenRouterSpeechRecognizer(apiKey: key, model: model)

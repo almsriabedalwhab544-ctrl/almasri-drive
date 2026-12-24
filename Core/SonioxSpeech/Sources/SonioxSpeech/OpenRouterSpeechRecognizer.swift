@@ -15,9 +15,13 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
 
     enum Failure: LocalizedError {
         case cannotStart, tooLong, overrun, rejected(Int), invalidReply, disconnected
+        case cloudflareAccount, cloudflareRejected(Int), cloudflareInvalidReply
 
         var errorDescription: String? {
             switch self {
+            case .cloudflareAccount: "Cloudflare Account ID is invalid."
+            case .cloudflareRejected(let code): "Cloudflare transcription failed (HTTP \(code)). Check the Workers AI token and daily allowance."
+            case .cloudflareInvalidReply: "Cloudflare returned an invalid transcription."
             case .cannotStart: "Start a new speech session with 16 kHz audio."
             case .tooLong: "No pause detected for 30 seconds. Try a shorter command in a quieter place."
             case .overrun: "Transcription fell behind. Start a new session."
@@ -35,6 +39,7 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     private let audio: AsyncStream<Data>
     private let apiKey: String
     private let model: Model
+    private let cloudflare: CloudflareTranscription?
     private let makeSocket: @Sendable (URLRequest) -> any SonioxSocket
     private let session: URLSession
     private var socket: (any SonioxSocket)?
@@ -47,10 +52,17 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
                   makeSocket: { URLSessionSonioxSocket(request: $0) })
     }
 
+    public init(cloudflareAPIKey: String, accountID: String, language: String) throws {
+        guard let provider = CloudflareTranscription(accountID: accountID, language: language) else { throw Failure.cloudflareAccount }
+        self.init(apiKey: cloudflareAPIKey, model: .whisperTurbo, session: URLSession(configuration: .ephemeral),
+                  makeSocket: { URLSessionSonioxSocket(request: $0) }, cloudflare: provider)
+    }
+
     init(apiKey: String, model: Model, session: URLSession,
-         makeSocket: @escaping @Sendable (URLRequest) -> any SonioxSocket) {
+         makeSocket: @escaping @Sendable (URLRequest) -> any SonioxSocket, cloudflare: CloudflareTranscription? = nil) {
         self.apiKey = apiKey
         self.model = model
+        self.cloudflare = cloudflare
         self.session = session
         self.makeSocket = makeSocket
         (events, output) = AsyncStream.makeStream()
@@ -60,7 +72,7 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     public func start(sampleRate: Double) async throws {
         guard !started, !stopped, sampleRate == 16_000 else { throw Failure.cannotStart }
         started = true
-        if model.isLive {
+        if model.isLive && cloudflare == nil {
             let socket = makeSocket(liveRequest())
             self.socket = socket
             do {
@@ -169,6 +181,16 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     }
 
     private func transcribe(_ wav: Data) async throws {
+        if let cloudflare {
+            let request = try cloudflare.request(wav: wav, apiKey: apiKey)
+            let (data, response) = try await session.data(for: request, delegate: CloudflareNoRedirects())
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
+            guard (200..<300).contains(http.statusCode) else { throw Failure.cloudflareRejected(http.statusCode) }
+            let text = try CloudflareTranscription.text(from: data)
+            if !stopped, !text.isEmpty { output.yield(.utterance(text)) }
+            return
+        }
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")

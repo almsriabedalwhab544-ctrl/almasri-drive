@@ -113,7 +113,7 @@ struct SpeechLanguage: RawRepresentable, Hashable {
 }
 
 enum VoiceChoice: Hashable, RawRepresentable {
-    case automatic, soniox, apple
+    case automatic, soniox, apple, cloudflareWhisper
     case openRouter(OpenRouterSpeechRecognizer.Model)
 
     init?(rawValue: String) {
@@ -121,6 +121,7 @@ enum VoiceChoice: Hashable, RawRepresentable {
         case "automatic": self = .automatic
         case "soniox": self = .soniox
         case "apple": self = .apple
+        case "cloudflare-whisper": self = .cloudflareWhisper
         default:
             guard let model = OpenRouterSpeechRecognizer.Model(rawValue: rawValue) else { return nil }
             self = .openRouter(model)
@@ -132,6 +133,7 @@ enum VoiceChoice: Hashable, RawRepresentable {
         case .automatic: "automatic"
         case .soniox: "soniox"
         case .apple: "apple"
+        case .cloudflareWhisper: "cloudflare-whisper"
         case .openRouter(let model): model.rawValue
         }
     }
@@ -141,6 +143,7 @@ enum VoiceChoice: Hashable, RawRepresentable {
         case .automatic: "Automatic"
         case .soniox: "Soniox Realtime"
         case .apple: "Apple Speech"
+        case .cloudflareWhisper: "Cloudflare · Whisper Turbo"
         case .openRouter(.scribeLive): "Scribe v3 Live"
         case .openRouter(.scribeRealtime): "Scribe v2 Realtime"
         case .openRouter(.whisperTurbo): "Whisper v3 Turbo"

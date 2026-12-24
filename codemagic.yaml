@@ -11,25 +11,30 @@ workflows:
           set -euo pipefail
           xcodebuild -version
           xcodebuild -showsdks
-          command -v xcodegen >/dev/null || brew install xcodegen
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           xcodegen generate
       - name: Test local commands
         script: |
           set -euo pipefail
           cd Core/AgentLoop
           swift test --filter "LocalCommandTests|FastUtteranceTests|SequentialUtteranceTests|RiskGateTests"
+      - name: Test speech recognition transports
+        script: |
+          set -euo pipefail
+          cd Core/SonioxSpeech
+          swift test --filter OpenRouterSpeechTests
       - name: Build and package unsigned IPA
         script: |
           set -euo pipefail
           xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO STARDIVE_BUNDLE_PREFIX=io.github.danielou1208 build
           app="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/Stardive.app"
           test -d "$app/PlugIns/StardiveWidgets.appex"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 9
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 10
           mkdir -p dist/Payload
           ditto "$app" dist/Payload/Stardive.app
-          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v9.ipa)
-          (cd dist && shasum -a 256 ALMASRI-DRIVE-v9.ipa > SHA256SUMS)
-          unzip -t dist/ALMASRI-DRIVE-v9.ipa
+          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v10.ipa)
+          (cd dist && shasum -a 256 ALMASRI-DRIVE-v10.ipa > SHA256SUMS)
+          unzip -t dist/ALMASRI-DRIVE-v10.ipa
     artifacts:
-      - dist/ALMASRI-DRIVE-v9.ipa
+      - dist/ALMASRI-DRIVE-v10.ipa
       - dist/SHA256SUMS
