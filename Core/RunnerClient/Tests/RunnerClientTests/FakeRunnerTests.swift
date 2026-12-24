@@ -43,6 +43,20 @@ final class FakeRunnerTests: XCTestCase {
         XCTAssertEqual(runner.calls, expected)
     }
 
+    func testGeneralGesturesUseOnlyDocumentedRunnerCalls() async throws {
+        let runner = try await FakeRunner { _ in .result(["message": "ok"]) }
+        defer { runner.stop() }
+        let client = runner.client()
+        try await client.perform(.longPress(element: 1), decidedFrom: calculator)
+        try await client.perform(.doubleTap(element: 1), decidedFrom: calculator)
+        try await client.perform(.controlCenter, decidedFrom: calculator)
+        XCTAssertEqual(runner.calls, [
+            .init("long_press", ["x": 64, "y": 702, "duration": .number(0.8), "settle": false]),
+            .init("double_tap", ["x": 64, "y": 702, "settle": false]),
+            .init("swipe", ["direction": "down", "x": 430, "y": 4, "distance": 420, "settle": false]),
+        ])
+    }
+
     func testSeveralTapsGoInOneRunnerCall() async throws {
         let runner = try await FakeRunner { _ in .result(["message": "ok"]) }
         defer { runner.stop() }

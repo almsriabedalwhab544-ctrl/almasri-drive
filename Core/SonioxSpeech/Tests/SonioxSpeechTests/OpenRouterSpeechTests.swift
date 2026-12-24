@@ -8,6 +8,30 @@ final class OpenRouterSpeechTests: XCTestCase {
     private let speech = audio(6_400)
     private let cloudflareSilence = Data(repeating: 0, count: 22_400)
 
+    func testNoisyCaptionPhrasesAndUncertainFirstWordAreNotCommands() throws {
+        let provider = CloudflareTranscription(deepgramLanguage: "ar-JO")
+        XCTAssertFalse(provider.accepts("اشتركوا في القناة"))
+        XCTAssertFalse(provider.accepts("ترجمة نانسي قنقر"))
+        XCTAssertTrue(provider.accepts("اكتب اشتركوا في القناة"))
+        let weak = #"{"results":{"channels":[{"alternatives":[{"transcript":"افتح الملاحظات","confidence":0.95,"words":[{"confidence":0.4},{"confidence":0.99}]}]}]}}"#
+        XCTAssertNil(try CloudflareTranscription.novaText(from: Data(weak.utf8)))
+    }
+
+    func testLongNoiseIsDiscardedAndAudioCanResume() throws {
+        var audio = CommandAudio(cloudflare: true)
+        let frame = Data(repeating: 0x12, count: 640)
+        var noise = Data()
+        for _ in 0..<1510 { noise.append(frame) }
+        XCTAssertTrue(try audio.append(noise).isEmpty)
+        XCTAssertTrue(audio.takeRejectedLongClip())
+        XCTAssertFalse(audio.takeRejectedLongClip())
+        XCTAssertTrue(try audio.append(Data(repeating: 0, count: 640 * 40)).isEmpty)
+        var speech = Data()
+        for _ in 0..<12 { speech.append(frame) }
+        speech.append(Data(repeating: 0, count: 640 * 40))
+        XCTAssertEqual(try audio.append(speech).count, 1)
+    }
+
     func testCloudflareWhisperUsesSameAccountOnlyAndEmitsCommands() async throws {
         let session = TranscriptionStub.session(cloudflare: true)
         let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar"))

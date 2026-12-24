@@ -17,7 +17,7 @@ workflows:
         script: |
           set -euo pipefail
           cd Core/AgentLoop
-          swift test --filter "LocalCommandTests|FastUtteranceTests|SequentialUtteranceTests|RiskGateTests"
+          swift test --filter "LocalCommandTests|FastUtteranceTests|SequentialUtteranceTests|RiskGateTests|GeneralAgentTests"
       - name: Test speech recognition transports
         script: |
           set -euo pipefail
@@ -28,18 +28,23 @@ workflows:
           set -euo pipefail
           cd Core/ActionModels
           swift test --filter ChatCompletionsActionModelTests
+      - name: Test documented runner transports
+        script: |
+          set -euo pipefail
+          cd Core/RunnerClient
+          swift test --filter "FakeRunnerTests/testGeneralGesturesUseOnlyDocumentedRunnerCalls"
       - name: Build and package unsigned IPA
         script: |
           set -euo pipefail
           xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO STARDIVE_BUNDLE_PREFIX=io.github.danielou1208 build
           app="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/Stardive.app"
           test -d "$app/PlugIns/StardiveWidgets.appex"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 15
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 16
           mkdir -p dist/Payload
           ditto "$app" dist/Payload/Stardive.app
-          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v15.ipa)
-          (cd dist && shasum -a 256 ALMASRI-DRIVE-v15.ipa > SHA256SUMS)
-          unzip -t dist/ALMASRI-DRIVE-v15.ipa
+          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v16.ipa)
+          (cd dist && shasum -a 256 ALMASRI-DRIVE-v16.ipa > SHA256SUMS)
+          unzip -t dist/ALMASRI-DRIVE-v16.ipa
     artifacts:
-      - dist/ALMASRI-DRIVE-v15.ipa
+      - dist/ALMASRI-DRIVE-v16.ipa
       - dist/SHA256SUMS

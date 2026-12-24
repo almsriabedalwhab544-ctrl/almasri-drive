@@ -62,6 +62,21 @@ extension RunnerClient: PhoneControl {
         switch action {
         case .tap, .tapPoint:
             try await tap([try point(of: action, in: observation)])
+        case .longPress(let index):
+            guard let element = observation.element(index), element.kind != "SecureTextField" else {
+                throw RunnerError.unknownElement(index, listed: observation.elements.count)
+            }
+            _ = try await call("long_press", ["x": .number(element.centerX), "y": .number(element.centerY), "duration": .number(0.8), "settle": false])
+        case .doubleTap(let index):
+            guard let element = observation.element(index), element.kind != "SecureTextField" else {
+                throw RunnerError.unknownElement(index, listed: observation.elements.count)
+            }
+            _ = try await call("double_tap", ["x": .number(element.centerX), "y": .number(element.centerY), "settle": false])
+        case .controlCenter:
+            guard observation.width > 0, observation.height > observation.width else {
+                throw RunnerError.invalidResponse("Control Center requires a portrait screen.")
+            }
+            _ = try await call("swipe", ["direction": "down", "x": .number(observation.width - 10), "y": .number(4), "distance": .number(min(observation.height * 0.55, 420)), "settle": false])
         case .type(let text):
             // The optional append warning needs a full accessibility query that can hang the composer.
             _ = try await call("type", ["text": .string(text), "check_existing": false, "settle": false])

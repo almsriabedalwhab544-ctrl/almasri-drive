@@ -32,7 +32,7 @@ extension Observation {
     /// The element a tap acts on; nil for other actions and for taps that hit nothing listed.
     func target(of action: Action) -> ScreenElement? {
         switch action {
-        case .tap(let index): element(index)
+        case .tap(let index), .longPress(let index), .doubleTap(let index): element(index)
         case .tapPoint(let x, let y): element(atX: x, y: y)
         default: nil
         }
@@ -42,7 +42,7 @@ extension Observation {
     /// for other actions and for an element number that is not listed.
     func point(of action: Action) -> (x: Double, y: Double)? {
         switch action {
-        case .tap(let index): element(index).map { ($0.centerX, $0.centerY) }
+        case .tap(let index), .longPress(let index), .doubleTap(let index): element(index).map { ($0.centerX, $0.centerY) }
         case .tapPoint(let x, let y): (x, y)
         default: nil
         }
@@ -74,12 +74,18 @@ extension Observation {
     /// Why `action` cannot be performed on this screen, or nil when it can be attempted.
     func problem(with action: Action) -> String? {
         switch action {
+        case .longPress(let index), .doubleTap(let index):
+            if let target = element(index), target.kind != "SecureTextField", target.width > 0, target.height > 0,
+               target.centerX >= 0, target.centerY >= 0, target.centerX <= width, target.centerY <= height { return nil }
+            return "there is no safe visible element to hold"
+        case .controlCenter where width <= 0 || height <= width:
+            return "Control Center gesture requires a visible portrait screen"
         case .tap(let index) where element(index) == nil:
-            "there is no element \(index) on the screen"
+            return "there is no element \(index) on the screen"
         case .tapPoint(let x, let y) where x < 0 || y < 0 || x > width || y > height:
-            "the point is off the screen"
+            return "the point is off the screen"
         default:
-            nil
+            return nil
         }
     }
 }

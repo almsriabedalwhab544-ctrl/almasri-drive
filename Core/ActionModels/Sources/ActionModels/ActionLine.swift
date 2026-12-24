@@ -28,6 +28,11 @@ public enum ActionLine {
         switch keyword.lowercased() {
         case "tap": return tap(argument)
         case "tap_xy", "tap-xy", "tapxy": return point(argument).map { .tapPoint(x: $0.x, y: $0.y) }
+        case "long_press", "double_tap":
+            guard let match = argument.wholeMatch(of: elementPattern), isNote(match.2),
+                  let element = Int(match.1), element >= 1 else { return nil }
+            return keyword.lowercased() == "long_press" ? .longPress(element: element) : .doubleTap(element: element)
+        case "control_center": return isNote(argument) ? .controlCenter : nil
         case "type": return quoted(argument).map { .type(text: $0) }
         case "enter": return isNote(argument) ? .enter : nil
         case "home": return isNote(argument) ? .home : nil
@@ -46,6 +51,9 @@ public enum ActionLine {
         switch action {
         case .tap(let element): "tap \(element)"
         case .tapPoint(let x, let y): "tap_xy \(number(x)) \(number(y))"
+        case .longPress(let element): "long_press \(element)"
+        case .doubleTap(let element): "double_tap \(element)"
+        case .controlCenter: "control_center"
         case .type(let text): "type \(quote(text))"
         case .enter: "enter"
         case .swipe(let direction): "swipe \(direction.rawValue)"

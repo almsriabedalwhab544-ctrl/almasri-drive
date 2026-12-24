@@ -19,3 +19,13 @@ Nova-3 requests now use only the selected language hint. On HTTP 400 in Arabic m
 
 ## Build 15
 Added opt-in Deepgram Nova-3 direct transcription with separate Keychain API key and documented Arabic dialect codes. Only the chosen provider receives the completed WAV clip; direct mode never retries through Cloudflare or OpenRouter. Existing action provider, confidence filter, safety settings and other speech choices remain unchanged. Device/API-key and Arabic live validation required.
+
+## v16 — goal-oriented Arabic control
+
+- Preserve short, in-memory references to the last opened app for explicit follow-up navigation, not previous messages or authorizations.
+- Require a fresh model observation after an action when it proposes completion in the same reply.
+- Teach natural Jordanian Arabic goal decomposition, normal multi-step interface flows and verification. Add documented long-press, double-tap and a portrait Control Center gesture. Screen/trust and risk checks remain intact.
+- Reject certain caption hallucinations and weak Nova word confidence; discard sustained noisy recordings until a quiet interval and resume listening.
+- Expand the bounded per-task budget to 40 actions and 18 model calls. Keep Deepgram selection and the existing user settings.
+- Mock tests do not prove a particular app or iPhone will expose every control; verify on-device after installation.
+- Owner-specific numeric chat command: "اكتب رقم N" writes and sends once only in a clearly identified chat composer; regular input remains typing only. Completion verification guards against a second committing action.

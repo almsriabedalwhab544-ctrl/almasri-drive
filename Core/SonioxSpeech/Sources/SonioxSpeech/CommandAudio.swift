@@ -16,6 +16,13 @@ struct CommandAudio {
     private var voicedFrames = 0
     private var quietFrames = 0
     private var noiseFloor = 60.0
+    private var discardingLongNoise = false
+    private var rejectedLongClip = false
+
+    mutating func takeRejectedLongClip() -> Bool {
+        defer { rejectedLongClip = false }
+        return rejectedLongClip
+    }
 
     mutating func append(_ chunk: Data) throws -> [Data] {
         var clips: [Data] = []
@@ -30,8 +37,18 @@ struct CommandAudio {
                 }
                 return (total / 320).squareRoot()
             }
-            samples.append(frame)
             pending.removeFirst(Self.frameSize)
+            // Never use the tail of an overlong noisy recording as an independent command.
+            if discardingLongNoise {
+                if energy < max(160, noiseFloor * 2) { quietFrames += 1 } else { quietFrames = 0 }
+                if quietFrames >= endingFrames {
+                    discardingLongNoise = false
+                    quietFrames = 0
+                    voicedFrames = 0
+                }
+                continue
+            }
+            samples.append(frame)
             let threshold = cloudflare
                 ? (voicedFrames == 0 ? max(160, noiseFloor * 3) : max(100, noiseFloor * 1.9))
                 : max(160, noiseFloor * 3)
@@ -52,7 +69,13 @@ struct CommandAudio {
                 }
             }
             // Never execute an arbitrary fragment of a long or noisy recording.
-            if samples.count > 30 * 32_000 { throw OpenRouterSpeechRecognizer.Failure.tooLong }
+            if samples.count > 30 * 32_000 {
+                samples.removeAll()
+                voicedFrames = 0
+                quietFrames = 0
+                rejectedLongClip = true
+                discardingLongNoise = true
+            }
         }
         return clips
     }

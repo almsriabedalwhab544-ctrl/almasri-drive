@@ -115,7 +115,9 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
                 do {
                     for await data in audio {
                         try Task.checkCancellation()
-                        for clip in try recording.append(data) {
+                        let clips = try recording.append(data)
+                        if recording.takeRejectedLongClip() { await self?.reportUnclearAudio() }
+                        for clip in clips {
                             try await self?.transcribe(clip)
                         }
                     }
@@ -141,6 +143,11 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
         socket?.close()
         socket = nil
         output.finish()
+    }
+
+    private func reportUnclearAudio() {
+        guard !stopped else { return }
+        output.yield(.unclear)
     }
 
     private func fail(_ error: Error) {

@@ -94,6 +94,9 @@ public enum SwipeDirection: String, Sendable, Codable, CaseIterable {
 public enum Action: Sendable, Equatable {
     case tap(element: Int)
     case tapPoint(x: Double, y: Double)
+    case longPress(element: Int)
+    case doubleTap(element: Int)
+    case controlCenter
     case type(text: String)
     case enter
     case swipe(SwipeDirection)
@@ -113,6 +116,13 @@ public enum Action: Sendable, Equatable {
     }
 
     /// Whether this is a tap on an element or at a point.
+    public var isTargetedGesture: Bool {
+        switch self {
+        case .longPress, .doubleTap: return true
+        default: return false
+        }
+    }
+
     public var isTap: Bool {
         switch self {
         case .tap, .tapPoint: true
@@ -175,12 +185,18 @@ public struct ModelRequest: Sendable {
     /// True while the user is still speaking: `instruction` then ends with their words so far,
     /// cut off mid-sentence, and the model is asked again as they say more.
     public var sentenceUnfinished: Bool
+    /// Optional recent navigation only; never authorizes repeating a previous action.
+    public var recentNavigation: String?
+    /// A model claimed completion before an observation of its last action.
+    public var checkingCompletion: Bool
 
-    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false) {
+    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false, recentNavigation: String? = nil, checkingCompletion: Bool = false) {
         self.instruction = instruction
         self.observation = observation
         self.history = history
         self.sentenceUnfinished = sentenceUnfinished
+        self.recentNavigation = recentNavigation
+        self.checkingCompletion = checkingCompletion
     }
 }
 

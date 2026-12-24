@@ -79,6 +79,7 @@ public actor AgentLoop {
 
     private var lastStatus = AgentStatus.listening
     private var assignment: Assignment?
+    private var recentNavigation: (text: String, at: Date)?
     private var assignmentCount = 0
     /// The turn, local command or pause in progress. Each waits for the one it replaced to
     /// unwind before it starts, so two never use the phone at once.
@@ -188,7 +189,10 @@ public actor AgentLoop {
             assignment = corrected
         } else {
             assignmentCount += 1
-            assignment = Assignment(id: assignmentCount, spoken: heard, isSpoken: isSpoken, spokenAt: isSpoken ? now : nil)
+            let context = config.recentNavigationSeconds > 0 && FollowUpNavigation.isFollowUp(heard)
+                ? recentNavigation.flatMap { now.timeIntervalSince($0.at) <= config.recentNavigationSeconds ? $0.text : nil }
+                : nil
+            assignment = Assignment(id: assignmentCount, spoken: heard, isSpoken: isSpoken, spokenAt: isSpoken ? now : nil, recentNavigation: context)
         }
         guard let assignment else { return }
 
@@ -284,6 +288,7 @@ public actor AgentLoop {
     /// Ends the task for good (it will not be corrected), shows `status`, then returns to listening.
     private func dismiss(showing status: AgentStatus) {
         assignment = nil
+        recentNavigation = nil
         pendingUtterances.removeAll()
         emit(status)
         startWork { await self.returnToListening() }
@@ -320,6 +325,7 @@ public actor AgentLoop {
     /// Halts the current task, then performs one action the user asked for directly.
     private func runOnPhone(_ action: Action, heard: String) {
         assignment = nil
+        recentNavigation = nil
         emit(.acting(action, detail: heard))
         startWork {
             await self.performLocal(action)
@@ -365,6 +371,7 @@ public actor AgentLoop {
                 let failure = error as? TaskFailure ?? .model(TaskFailure.describe(error))
                 end(turn.assignmentID)
                 pendingUtterances.removeAll()
+                recentNavigation = nil
                 emit(.failed(failure))
                 turn.metrics.outcome = .failed(failure.detail)
             }
@@ -512,7 +519,7 @@ public actor AgentLoop {
         }
         let request = ModelRequest(
             instruction: assignment.instruction, observation: observation, history: assignment.history,
-            sentenceUnfinished: early
+            sentenceUnfinished: early, recentNavigation: assignment.recentNavigation, checkingCompletion: turn.checkingCompletion
         )
         turn.metrics.modelCalls += 1
         if early { turn.metrics.earlyModelCalls += 1 }
@@ -521,7 +528,7 @@ public actor AgentLoop {
         // turn is interrupted, even if an action is in flight on the phone just then.
         defer { call.cancel() }
         return try await withTaskCancellationHandler {
-            try await carryOut(call.events, decidedFrom: observation, askedWhileHearing: early ? assignment.spoken : nil, turn: &turn)
+            try await carryOut(call.events, decidedFrom: observation, askedWhileHearing: early ? assignment.spoken : nil, modelGenerated: true, turn: &turn)
         } onCancel: {
             call.cancel()
         }
@@ -539,6 +546,7 @@ public actor AgentLoop {
         decidedFrom observation: Observation,
         askedWhileHearing: String?,
         openingPost: Bool = false,
+        modelGenerated: Bool = false,
         turn: inout Turn
     ) async throws -> BatchEnd {
         var trust = ScreenTrust.asObserved
@@ -588,6 +596,22 @@ public actor AgentLoop {
                         let opened = openingPost ? PostComposer.editorVisible(checked) : checked.openedEditor(since: observation)
                         guard opened else { return .reconsider(checked) }
                     }
+                    // The same reply that touched the phone cannot know its post-action screen.
+                    // A model must see it before reporting success; local deterministic paths stay unchanged.
+                    if config.verifyModelCompletion && modelGenerated && touchedPhone {
+                        turn.checkingCompletion = true
+                        turn.answer = nil
+                        return .lookAgain(afterTouching: true)
+                    }
+                    if config.recentNavigationSeconds > 0,
+                       let current = assignment, current.id == turn.assignmentID {
+                        // Keep only the name of an app the task actually opened, never a message or secret.
+                        let app = current.history.reversed().compactMap { step -> String? in
+                            if case .open(let app) = step.action, step.outcome == "ok" { return app }
+                            return nil
+                        }.first
+                        recentNavigation = app.flatMap(FollowUpNavigation.safeAppName).map { (text: $0, at: clock.now()) }
+                    }
                     record(CompletedStep(action: action), for: turn.assignmentID)
                     end(turn.assignmentID)
                     turn.isDone = true
@@ -599,6 +623,10 @@ public actor AgentLoop {
                 case .confirm(let what):
                     announcedRisk = what
                 default:
+                    if case .controlCenter = action,
+                       assignment?.history.contains(where: { $0.action == .controlCenter }) == true {
+                        throw TaskFailure.phone("Control Center did not expose a usable control. Stopped before repeating the gesture.")
+                    }
                     guard trust.permits(action) else { return .lookAgain(afterTouching: touchedPhone) }
                     guard turn.metrics.actions < config.maxActions else {
                         throw TaskFailure.limit("Stopped after \(config.maxActions) actions without finishing")
@@ -617,9 +645,17 @@ public actor AgentLoop {
                         record(CompletedStep(action: action, outcome: conflict), for: turn.assignmentID)
                         return touchedPhone ? .lookAgain(afterTouching: true) : .askAgain
                     }
-                    if config.confirmationSeconds > 0, let risk = announcedRisk ?? RiskGate.risk(of: action, in: observation) {
+                    let risk = announcedRisk ?? RiskGate.risk(of: action, in: observation)
+                    if turn.checkingCompletion && turn.didAttemptRiskyAction && risk != nil {
+                        throw TaskFailure.phone("Stopped before repeating an action that may already have committed.")
+                    }
+                    if case .doubleTap = action, RiskGate.risk(of: action, in: observation) != nil {
+                        throw TaskFailure.phone("Double-tapping a send, pay, post or delete control is unsafe.")
+                    }
+                    if config.confirmationSeconds > 0, let risk {
                         try await countDown(to: risk)
                     }
+                    if risk != nil { turn.didAttemptRiskyAction = true }
                     announcedRisk = nil
                     // Taps that follow in the same reply go to the phone with this one, as
                     // long as each would have been performed anyway: see `tapsTogether`.
@@ -647,7 +683,7 @@ public actor AgentLoop {
                         together.append(next)
                         trustAfter = trustAfter.after(next, decidedFrom: observation)
                     }
-                    if action.isTap, clock.now().timeIntervalSince(observation.capturedAt) >= Self.tapFreshness {
+                    if (action.isTap || action.isTargetedGesture), clock.now().timeIntervalSince(observation.capturedAt) >= Self.tapFreshness {
                         let fresh = try await onPhone { try await self.phone.observe(includeImage: false) }
                         guard (!openingPost || PostComposer.button(on: fresh) != nil),
                               together.allSatisfy({ fresh.stillShows($0, from: observation) }) else {
@@ -773,7 +809,7 @@ public actor AgentLoop {
     /// at the name the transcript ends in, which the next word may change.
     private func needsRestOfSentence(_ action: Action, on observation: Observation, heard: String) -> Bool {
         switch action {
-        case .done, .say, .confirm, .type, .enter:
+        case .done, .say, .confirm, .type, .enter, .longPress, .doubleTap, .controlCenter:
             return true
         case .wait, .swipe, .home:
             return false
@@ -945,6 +981,7 @@ private struct Assignment {
     var history: [CompletedStep] = []
     /// When the last turn ended; nil while one is running.
     var endedAt: Date?
+    var recentNavigation: String? = nil
 
     /// What the user asked for, with corrections on new lines.
     var instruction: String { earlier.isEmpty ? spoken : earlier + "\n" + spoken }
@@ -973,6 +1010,8 @@ private struct Turn: Sendable {
     var answer: String?
     /// Whether the model has declared the instruction complete.
     var isDone = false
+    var checkingCompletion = false
+    var didAttemptRiskyAction = false
 }
 
 /// A look at the screen taken while the user was still speaking.

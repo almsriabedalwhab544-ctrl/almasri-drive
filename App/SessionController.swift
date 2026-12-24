@@ -121,7 +121,9 @@ final class SessionController: ObservableObject {
             let phone = try await connectRunner()
             try Task.checkCancellation()
             self.phone = phone
-            var config = AgentLoopConfig(sequentialUtterances: true, outcomePause: 0.15, correctionWindow: 0, startsWhileSpeaking: false, maxEarlyModelCalls: 0)
+            var config = AgentLoopConfig(sequentialUtterances: true, maxActions: 40, maxModelCalls: 18, outcomePause: 0.15, correctionWindow: 0, startsWhileSpeaking: false, maxEarlyModelCalls: 0)
+            config.verifyModelCompletion = true
+            config.recentNavigationSeconds = 60
             if skipActionCountdowns { config.confirmationSeconds = 0 }
             let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config)
             self.loop = loop

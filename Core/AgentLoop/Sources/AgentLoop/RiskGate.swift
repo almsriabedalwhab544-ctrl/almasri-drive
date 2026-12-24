@@ -26,7 +26,7 @@ enum RiskGate {
     /// What is about to happen, when `action` needs a countdown; nil when it does not.
     static func risk(of action: Action, in observation: Observation) -> String? {
         switch action {
-        case .tap, .tapPoint:
+        case .tap, .tapPoint, .longPress, .doubleTap:
             guard let target = observation.target(of: action), !isNeverRisky(target),
                   let point = observation.point(of: action),
                   let risky = observation.elements(atX: point.x, y: point.y).first(where: { element in

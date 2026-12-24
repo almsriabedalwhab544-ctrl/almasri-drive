@@ -4,6 +4,10 @@ import Foundation
 public struct AgentLoopConfig: Sendable {
     /// Phone actions one task may perform before it is stopped with an error.
     public var sequentialUtterances: Bool
+    /// Re-observe before accepting a model's completion after a touch.
+    public var verifyModelCompletion: Bool = false
+    /// Recent, non-sensitive navigation reference for short follow-up commands.
+    public var recentNavigationSeconds: TimeInterval = 0
     public var maxActions: Int
     /// Model calls one task may make before it is stopped with an error. A task always makes
     /// its first call.

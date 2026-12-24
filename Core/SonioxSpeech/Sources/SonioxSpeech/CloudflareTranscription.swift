@@ -97,6 +97,9 @@ struct CloudflareTranscription: Sendable {
     /// alphabetic scripts should not become executable commands in Arabic mode.
     func accepts(_ text: String) -> Bool {
         guard language == "ar" || language.hasPrefix("ar-") else { return true }
+        let normalized = text.unicodeScalars.filter { CharacterSet.letters.contains($0) || CharacterSet.whitespaces.contains($0) }
+        let phrase = String(String.UnicodeScalarView(normalized)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if ["اشتركوا في القناة", "ترجمة نانسي قنقر", "شكرا للمشاهدة", "شكراً للمشاهدة"].contains(phrase) { return false }
         return text.unicodeScalars.allSatisfy { scalar in
             guard CharacterSet.letters.contains(scalar) else { return true }
             switch scalar.value {
@@ -116,6 +119,8 @@ struct CloudflareTranscription: Sendable {
                 struct Alternative: Decodable {
                     let transcript: String
                     let confidence: Double?
+                    struct Word: Decodable { let confidence: Double? }
+                    let words: [Word]?
                 }
                 let alternatives: [Alternative]
             }
@@ -135,6 +140,12 @@ struct CloudflareTranscription: Sendable {
         let text = alternative.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return "" }
         guard let confidence = alternative.confidence, confidence.isFinite, confidence >= 0.72, confidence <= 1 else { return nil }
+        if let words = alternative.words, !words.isEmpty {
+            // A confident overall average can hide a garbled command verb.
+            let confidences = words.compactMap(\.confidence)
+            if let first = words.first?.confidence, !first.isFinite || first < 0.55 || first > 1 { return nil }
+            if confidences.contains(where: { !$0.isFinite || $0 < 0.35 || $0 > 1 }) { return nil }
+        }
         return text
     }
 
