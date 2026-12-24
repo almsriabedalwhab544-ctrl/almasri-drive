@@ -38,6 +38,29 @@ final class ChatCompletionsActionModelTests: XCTestCase {
 
     // MARK: - Request
 
+    func testCloudflareThinkingPresets() throws {
+        XCTAssertEqual(CloudflareThinking.allCases.map(\.maxCompletionTokens), [512, 1024, 1536, 2048, 4096, 6144, 8192])
+        for level in CloudflareThinking.allCases {
+            let model = ChatCompletionsActionModel(.init(endpoint: URL(string: "https://api.cloudflare.com/client/v4/accounts/test/ai/v1/chat/completions")!,
+                apiKey: key, model: "@cf/google/gemma-4-26b-a4b-it", extraBody: level.extraBody, timeout: level.timeout))
+            let request = try model.makeURLRequest(for: .init(instruction: "Open Calculator", observation: screen))
+            let json = try body(of: request)
+            XCTAssertEqual(json["max_completion_tokens"] as? Int, level.maxCompletionTokens)
+            XCTAssertEqual(json["chat_template_kwargs"] as? [String: Bool], ["enable_thinking": level != .off])
+            XCTAssertEqual(json["store"] as? Bool, false)
+            XCTAssertNil(json["reasoning"])
+            XCTAssertEqual(request.timeoutInterval, level.timeout)
+        }
+    }
+
+    func testOpenRouterMaxEffortBudget() throws {
+        let model = ChatCompletionsActionModel.openRouterModel(id: "example/vision", apiKey: key, effort: "max")
+        let json = try body(of: model.makeURLRequest(for: .init(instruction: "Open Calculator", observation: screen)))
+        XCTAssertEqual(json["reasoning"] as? [String: String], ["effort": "max"])
+        XCTAssertEqual(json["max_tokens"] as? Int, 8192)
+        XCTAssertEqual(model.configuration.timeout, 180)
+    }
+
     func testRecommendedUsesMeasuredRoutesAndLeavesEffortUnset() throws {
         for (preset, order) in [
             (ActionPreset.deepSeek, ["modal/fast", "fireworks/ultrafast", "particle-ai/us/fast"]),

@@ -112,6 +112,18 @@ extension ChatCompletionsActionModel {
         }
         if let effort {
             config.extraBody["reasoning"] = ["effort": .string(effort)]
+            switch effort {
+            case "medium":
+                config.extraBody["max_tokens"] = 4096
+                config.timeout = max(config.timeout, 60)
+            case "high":
+                config.extraBody["max_tokens"] = 6144
+                config.timeout = max(config.timeout, 90)
+            case "xhigh", "max":
+                config.extraBody["max_tokens"] = 8192
+                config.timeout = max(config.timeout, 180)
+            default: break
+            }
         }
         return ChatCompletionsActionModel(config)
     }

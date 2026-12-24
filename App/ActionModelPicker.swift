@@ -13,7 +13,8 @@ struct ActionModelPicker: View {
         NavigationStack {
             List {
                 if !searching {
-                    if !session.actionChoice.isCloudflare { preferences }
+                    if session.actionChoice.isCloudflare { cloudflareThinkingPreferences }
+                    else { preferences }
                     cloudflareOption
                 }
                 if catalog.failed {
@@ -59,6 +60,25 @@ struct ActionModelPicker: View {
             if session.actionChoice.isCloudflare {
                 Button("الرجوع إلى OpenRouter") { choose(.automatic) }
             }
+        }
+    }
+
+    private var cloudflareThinkingPreferences: some View {
+        Section {
+            Picker(selection: $session.cloudflareThinking) {
+                ForEach(CloudflareThinking.allCases, id: \.self) { level in
+                    Text(level == .off ? "Off" : effortTitle(level.rawValue)).tag(level)
+                }
+            } label: {
+                Label("التفكير", systemImage: "brain")
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("cloudflare-thinking")
+            LabeledContent("ميزانية الإخراج", value: String(session.cloudflareThinking.maxCompletionTokens))
+        } header: {
+            Text("Cloudflare · Gemma 4")
+        } footer: {
+            Text("Gemma يدعم تشغيل التفكير وإيقافه. المستويات تحدد سقف الرموز الإجمالي للتفكير والإجابة، وليس درجات تفكير أصلية. المستويات الأعلى قد تكون أبطأ وتستهلك الحصة أسرع.")
         }
     }
 

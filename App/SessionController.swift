@@ -32,6 +32,9 @@ final class SessionController: ObservableObject {
     @Published var actionChoice = ActionChoice(rawValue: UserDefaults.standard.string(forKey: "actionModel") ?? "") ?? .automatic {
         didSet { UserDefaults.standard.set(actionChoice.rawValue, forKey: "actionModel") }
     }
+    @Published var cloudflareThinking = CloudflareThinking(rawValue: UserDefaults.standard.string(forKey: "cloudflareThinking") ?? "") ?? .off {
+        didSet { UserDefaults.standard.set(cloudflareThinking.rawValue, forKey: "cloudflareThinking") }
+    }
     @Published var voiceChoice = VoiceChoice(rawValue: UserDefaults.standard.string(forKey: "voiceModel") ?? "") ?? .automatic {
         didSet { UserDefaults.standard.set(voiceChoice.rawValue, forKey: "voiceModel") }
     }
@@ -237,10 +240,8 @@ final class SessionController: ObservableObject {
             guard let endpoint = CloudflareSettings.endpoint else { throw Failure.missingKey("Cloudflare Account ID") }
             let config = ChatCompletionsActionModel.Configuration(
                 endpoint: endpoint, apiKey: key, model: CloudflareSettings.model,
-                name: "Cloudflare Gemma 4", extraBody: [
-                    "max_completion_tokens": 512, "temperature": 0.1,
-                    "store": false, "chat_template_kwargs": ["enable_thinking": false]
-                ], timeout: 20)
+                name: "Cloudflare Gemma 4", extraBody: cloudflareThinking.extraBody,
+                timeout: cloudflareThinking.timeout)
             return logged(ChatCompletionsActionModel(config))
         }
         let primary: (any ActionModel)?

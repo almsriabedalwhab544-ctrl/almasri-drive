@@ -23,18 +23,23 @@ workflows:
           set -euo pipefail
           cd Core/SonioxSpeech
           swift test --filter OpenRouterSpeechTests
+      - name: Test model thinking modes
+        script: |
+          set -euo pipefail
+          cd Core/ActionModels
+          swift test --filter ChatCompletionsActionModelTests
       - name: Build and package unsigned IPA
         script: |
           set -euo pipefail
           xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO STARDIVE_BUNDLE_PREFIX=io.github.danielou1208 build
           app="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/Stardive.app"
           test -d "$app/PlugIns/StardiveWidgets.appex"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 10
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 11
           mkdir -p dist/Payload
           ditto "$app" dist/Payload/Stardive.app
-          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v10.ipa)
-          (cd dist && shasum -a 256 ALMASRI-DRIVE-v10.ipa > SHA256SUMS)
-          unzip -t dist/ALMASRI-DRIVE-v10.ipa
+          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v11.ipa)
+          (cd dist && shasum -a 256 ALMASRI-DRIVE-v11.ipa > SHA256SUMS)
+          unzip -t dist/ALMASRI-DRIVE-v11.ipa
     artifacts:
-      - dist/ALMASRI-DRIVE-v10.ipa
+      - dist/ALMASRI-DRIVE-v11.ipa
       - dist/SHA256SUMS
