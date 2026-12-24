@@ -13,3 +13,6 @@ Independent Cloudflare Workers AI option (Gemma 4 26B), manually entered account
 
 ## Build 10
 Added selectable direct Cloudflare Whisper Large v3 Turbo speech recognition. The existing Cloudflare Account ID and Keychain token are reused, with Arabic or English language hints, one WAV per completed speech clip, no redirect and no fallback to Apple or OpenRouter when explicitly selected. Unit tests use fake API responses; live device testing is still required.
+
+## Build 14
+Nova-3 requests now use only the selected language hint. On HTTP 400 in Arabic mode, at most one same-model automatic-language-detection retry is attempted for the same clip. Results without Arabic letters are rejected, never executed. A successful Arabic auto-detection path is reused for the session. Cloudflare errors now expose bounded provider error fields with credentials redacted, not raw responses. Cloudflare-hosted Nova language support is not guaranteed to match Deepgram's hosted models; live Arabic testing remains required.

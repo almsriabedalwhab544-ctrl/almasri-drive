@@ -19,7 +19,9 @@ struct CloudflareTranscription: Sendable {
         self.language = nova ? ((Self.arabicDialects + Self.englishDialects).first { $0.caseInsensitiveCompare(language) == .orderedSame } ?? primary) : primary
     }
 
-    func request(wav: Data, apiKey: String) throws -> URLRequest {
+    var isArabic: Bool { language == "ar" || language.hasPrefix("ar-") }
+
+    func request(wav: Data, apiKey: String, autoDetect: Bool = false) throws -> URLRequest {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -27,11 +29,11 @@ struct CloudflareTranscription: Sendable {
             // Workers AI's binary REST endpoint accepts containerized audio
             // and model settings in the query, not a Whisper JSON body.
             var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-            url.queryItems = [
-                .init(name: "language", value: language),
-                .init(name: "numerals", value: "true"),
-                .init(name: "punctuate", value: "false")
-            ]
+            // First use a single language hint. If the provider rejects Arabic,
+            // the documented same-model language detection path can be tried once.
+            url.queryItems = autoDetect
+                ? [.init(name: "detect_language", value: "true")]
+                : [.init(name: "language", value: language)]
             request.url = url.url
             request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
             request.httpBody = wav
@@ -46,6 +48,35 @@ struct CloudflareTranscription: Sendable {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return request
+    }
+
+    /// A result from automatic detection must contain real Arabic letters
+    /// before it can be considered for execution in an Arabic session.
+    static func containsArabicLetters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            CharacterSet.letters.contains(scalar) && ((0x0600...0x06FF).contains(scalar.value) ||
+                (0x0750...0x077F).contains(scalar.value) || (0x08A0...0x08FF).contains(scalar.value))
+        }
+    }
+
+    /// Read only provider-defined error fields; never expose raw bodies or credentials.
+    static func errorDetail(from data: Data, secrets: [String]) -> String? {
+        guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let details = (payload["errors"] as? [[String: Any]])?.first ?? payload
+        let code = (details["code"] as? NSNumber)?.stringValue
+            ?? details["code"] as? String ?? details["err_code"] as? String
+        let message = details["message"] as? String ?? details["err_msg"] as? String
+            ?? details["error"] as? String
+        let parts = [code, message].compactMap { $0 }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        var safe = parts.joined(separator: ": ")
+        for secret in secrets where !secret.isEmpty {
+            safe = safe.replacingOccurrences(of: secret, with: "[redacted]", options: .caseInsensitive)
+        }
+        safe = safe.replacingOccurrences(of: #"(?i)bearer\s+[^\s,;]+"#, with: "[redacted]", options: .regularExpression)
+        safe = safe.replacingOccurrences(of: #"[A-Za-z0-9_+/=-]{48,}"#, with: "[redacted]", options: .regularExpression)
+        safe = safe.components(separatedBy: CharacterSet.controlCharacters).joined(separator: " ")
+        return String(safe.prefix(240)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Arabic commands may contain Latin app names and numbers, but unrelated

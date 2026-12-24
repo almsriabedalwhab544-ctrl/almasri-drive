@@ -15,12 +15,13 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
 
     enum Failure: LocalizedError {
         case cannotStart, tooLong, overrun, rejected(Int), invalidReply, disconnected
-        case cloudflareAccount, cloudflareRejected(Int), cloudflareInvalidReply
+        case cloudflareAccount, cloudflareRejected(Int, String?), cloudflareInvalidReply
 
         var errorDescription: String? {
             switch self {
             case .cloudflareAccount: "Cloudflare Account ID is invalid."
-            case .cloudflareRejected(let code): "Cloudflare transcription failed (HTTP \(code)). Check the Workers AI token and daily allowance."
+            case .cloudflareRejected(let code, let detail):
+                "Cloudflare transcription failed (HTTP \(code)). " + (detail ?? "No provider error detail available.")
             case .cloudflareInvalidReply: "Cloudflare returned an invalid transcription."
             case .cannotStart: "Start a new speech session with 16 kHz audio."
             case .tooLong: "No pause detected for 30 seconds. Try a shorter command in a quieter place."
@@ -46,6 +47,7 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     private var workers: [Task<Void, Never>] = []
     private var started = false
     private var stopped = false
+    private var novaAutoDetect = false
 
     public init(apiKey: String, model: Model) {
         self.init(apiKey: apiKey, model: model, session: URLSession(configuration: .ephemeral),
@@ -183,18 +185,37 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
 
     private func transcribe(_ wav: Data) async throws {
         if let cloudflare {
-            let request = try cloudflare.request(wav: wav, apiKey: apiKey)
-            let (data, response) = try await session.data(for: request, delegate: CloudflareNoRedirects())
+            let request = try cloudflare.request(wav: wav, apiKey: apiKey, autoDetect: novaAutoDetect)
+            var (data, response) = try await session.data(for: request, delegate: CloudflareNoRedirects())
             try Task.checkCancellation()
-            guard let http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
-            guard (200..<300).contains(http.statusCode) else { throw Failure.cloudflareRejected(http.statusCode) }
+            guard var http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
+            var usedAutoDetect = novaAutoDetect
+            let secrets = [apiKey, cloudflare.endpoint.path.split(separator: "/").dropFirst(3).first.map(String.init) ?? ""]
+            let firstError = CloudflareTranscription.errorDetail(from: data, secrets: secrets)
+            // Only a rejected Arabic Nova language request is eligible for one
+            // same-provider retry, never another provider or a quota/permission error.
+            if http.statusCode == 400 && cloudflare.nova && cloudflare.isArabic && !novaAutoDetect {
+                usedAutoDetect = true
+                let retry = try cloudflare.request(wav: wav, apiKey: apiKey, autoDetect: true)
+                (data, response) = try await session.data(for: retry, delegate: CloudflareNoRedirects())
+                try Task.checkCancellation()
+                guard let retryHTTP = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
+                http = retryHTTP
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let detail = CloudflareTranscription.errorDetail(from: data, secrets: secrets) ?? firstError
+                throw Failure.cloudflareRejected(http.statusCode, detail)
+            }
             let transcript: String? = cloudflare.nova
                 ? try CloudflareTranscription.novaText(from: data)
                 : try CloudflareTranscription.text(from: data)
             guard !stopped else { return }
             guard let text = transcript else { output.yield(.unclear); return }
             if !text.isEmpty {
-                if cloudflare.accepts(text) {
+                if usedAutoDetect && !CloudflareTranscription.containsArabicLetters(text) {
+                    throw Failure.cloudflareRejected(400, firstError ?? "Automatic detection did not return Arabic. Choose Cloudflare Whisper Turbo.")
+                } else if cloudflare.accepts(text) {
+                    if usedAutoDetect { novaAutoDetect = true }
                     output.yield(.utterance(text))
                 } else {
                     output.yield(.unclear)

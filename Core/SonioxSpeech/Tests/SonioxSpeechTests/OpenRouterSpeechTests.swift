@@ -48,7 +48,13 @@ final class OpenRouterSpeechTests: XCTestCase {
         XCTAssertTrue(request.url?.path.hasSuffix("/ai/run/@cf/deepgram/nova-3") == true)
         let parameters = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems)
         XCTAssertEqual(parameters.first { $0.name == "language" }?.value, "ar-JO")
-        XCTAssertEqual(parameters.first { $0.name == "numerals" }?.value, "true")
+        XCTAssertEqual(parameters.count, 1)
+        let retry = try provider.request(wav: speech, apiKey: "test", autoDetect: true)
+        let retryParameters = try XCTUnwrap(URLComponents(url: try XCTUnwrap(retry.url), resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(retryParameters, [URLQueryItem(name: "detect_language", value: "true")])
+        XCTAssertEqual(retry.httpBody, speech)
+        XCTAssertTrue(CloudflareTranscription.containsArabicLetters("افتح Google"))
+        XCTAssertFalse(CloudflareTranscription.containsArabicLetters("open Google"))
         XCTAssertEqual(request.httpBody, speech)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/wav")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
@@ -56,6 +62,33 @@ final class OpenRouterSpeechTests: XCTestCase {
         XCTAssertFalse(provider.accepts("αυτά αγουν"))
         XCTAssertEqual(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-EG", nova: true)?.language, "ar-EG")
         XCTAssertEqual(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-JO")?.language, "ar")
+    }
+
+    func testCloudflareErrorDetailSanitizesCredentials() {
+        let body = Data(#"{"success":false,"errors":[{"code":7003,"message":"Unsupported language ar. Bearer secret-key 12345678901234567890123456789012"}]}"#.utf8)
+        let detail = CloudflareTranscription.errorDetail(from: body, secrets: ["secret-key", "12345678901234567890123456789012"])
+        XCTAssertTrue(detail?.contains("7003") == true)
+        XCTAssertTrue(detail?.contains("Unsupported language") == true)
+        XCTAssertFalse(detail?.contains("secret-key") == true)
+        XCTAssertFalse(detail?.contains("12345678901234567890123456789012") == true)
+        XCTAssertNil(CloudflareTranscription.errorDetail(from: Data("non-JSON".utf8), secrets: []))
+    }
+
+    func testNovaArabic400RetriesOnceWithDetectionAndRejectsEnglish() async throws {
+        let session = TranscriptionStub.session(cloudflare: true, nova: true, nova400: true)
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-JO", nova: true))
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .whisperTurbo, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + cloudflareSilence)
+        try await eventually { recorder.finished }
+        XCTAssertTrue(recorder.utterances.isEmpty)
+        XCTAssertTrue(recorder.failures.first?.contains("Unsupported language") == true)
+        let requests = TranscriptionStub.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertTrue(requests[0].url?.query?.contains("language=ar-JO") == true)
+        XCTAssertTrue(requests[1].url?.query?.contains("detect_language=true") == true)
     }
 
     func testNovaConfidenceAndResponseEnvelope() throws {
@@ -257,12 +290,13 @@ private final class TranscriptionStub: URLProtocol {
     private static var cloudflare = false
     private static var wrongScript = false
     private static var nova = false
+    private static var nova400 = false
     private static var stopped = false
 
     static var requests: [URLRequest] { lock.withLock { received } }
     static var cancelled: Bool { lock.withLock { stopped } }
 
-    static func session(hang: Bool = false, cloudflare: Bool = false, wrongScript: Bool = false, nova: Bool = false) -> URLSession {
+    static func session(hang: Bool = false, cloudflare: Bool = false, wrongScript: Bool = false, nova: Bool = false, nova400: Bool = false) -> URLSession {
         lock.withLock {
             received = []
             stopped = false
@@ -270,6 +304,7 @@ private final class TranscriptionStub: URLProtocol {
             self.cloudflare = cloudflare
             self.wrongScript = wrongScript
             self.nova = nova
+            self.nova400 = nova400
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Self.self]
@@ -285,10 +320,16 @@ private final class TranscriptionStub: URLProtocol {
             return Self.hang ? 0 : Self.received.count
         }
         guard index != 0 else { return }
-        let response = HTTPURLResponse(url: request.url!, statusCode: index == 3 ? 429 : 200, httpVersion: nil, headerFields: nil)!
+        let rejectingArabic = Self.lock.withLock { Self.nova400 }
+        let statusCode = rejectingArabic && index == 1 ? 400 : (index == 3 ? 429 : 200)
+        let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let body: String
-        if Self.lock.withLock({ Self.nova }) {
+        if rejectingArabic {
+            body = index == 1
+                ? #"{"success":false,"errors":[{"code":7003,"message":"Unsupported language"}]}"#
+                : #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"Open Google","confidence":0.99}]}]}}}"#
+        } else if Self.lock.withLock({ Self.nova }) {
             body = index == 1
                 ? #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"كلام غير واضح","confidence":0.3}]}]}}}"#
                 : #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"افتح جوجل","confidence":0.96}]}]}}}"#
