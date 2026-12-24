@@ -240,7 +240,13 @@ final class OpenRouterSpeechTests: XCTestCase {
     func testSilenceClicksAndUnboundedNoiseDoNotProduceCommands() throws {
         var recorder = CommandAudio()
         XCTAssertTrue(try recorder.append(silence + speech.prefix(640) + silence).isEmpty)
-        XCTAssertThrowsError(try recorder.append(Data(repeating: 42, count: 32_000 * 31)))
+        // v16 rejects an overlong recording without tearing down the listening session.
+        XCTAssertTrue(try recorder.append(Data(repeating: 42, count: 32_000 * 31)).isEmpty)
+        XCTAssertTrue(recorder.takeRejectedLongClip())
+        XCTAssertTrue(try recorder.append(Data(repeating: 42, count: 32_000)).isEmpty)
+        XCTAssertFalse(recorder.takeRejectedLongClip())
+        XCTAssertTrue(try recorder.append(silence).isEmpty)
+        XCTAssertEqual(try recorder.append(speech + silence).count, 1)
     }
 
     func testCloudflareWrongScriptIsNotAnExecutableUtterance() async throws {
