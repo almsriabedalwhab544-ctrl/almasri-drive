@@ -374,6 +374,11 @@ final class SessionController: ObservableObject {
             utterances.append(text)
             log.add("heard: \(text)")
             await loop.handle(utterance: text)
+        case .unclear:
+            log.add("speech: rejected mismatched script")
+            if phase == .listening {
+                show(.listening, "لم يتضح الكلام، حاول مرة ثانية", heard: "")
+            }
         case .failed(let reason):
             log.add("speech failed: \(reason)")
             problem = reason

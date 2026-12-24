@@ -19,12 +19,32 @@ struct CloudflareTranscription: Sendable {
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
+        var payload: [String: Any] = [
             "audio": wav.base64EncodedString(),
             "task": "transcribe", "language": language,
-            "condition_on_previous_text": false
-        ])
+            "condition_on_previous_text": false, "beam_size": 5
+        ]
+        // Context, not example commands: avoid inducing an action in silence.
+        if language == "ar" {
+            payload["initial_prompt"] = "الكلام بالعربية الفصحى واللهجات العربية المختلفة. أسماء الأشخاص والأماكن والتطبيقات والأرقام والكلمات الأجنبية كما نُطقت."
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return request
+    }
+
+    /// Arabic commands may contain Latin app names and numbers, but unrelated
+    /// alphabetic scripts should not become executable commands in Arabic mode.
+    func accepts(_ text: String) -> Bool {
+        guard language == "ar" else { return true }
+        return text.unicodeScalars.allSatisfy { scalar in
+            guard CharacterSet.letters.contains(scalar) else { return true }
+            switch scalar.value {
+            case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x024F, 0x1E00...0x1EFF,
+                 0x0600...0x06FF, 0x0750...0x077F, 0x0870...0x089F, 0x08A0...0x08FF,
+                 0xFB50...0xFDFF, 0xFE70...0xFEFF: return true
+            default: return false
+            }
+        }
     }
 
     static func text(from data: Data) throws -> String {

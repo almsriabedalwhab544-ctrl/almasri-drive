@@ -226,6 +226,8 @@ public enum SpeechEvent: Sendable, Equatable {
     case partial(String)
     /// A finished utterance.
     case utterance(String)
+    /// An uncertain utterance was discarded; keep listening without acting.
+    case unclear
     /// Recognition stopped working; the text says why.
     case failed(String)
 }

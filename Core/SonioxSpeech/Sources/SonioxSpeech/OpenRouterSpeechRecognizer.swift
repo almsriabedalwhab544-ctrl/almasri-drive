@@ -97,8 +97,9 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
                 } catch { await self?.fail(error) }
             })
         } else {
+            let useCloudflare = cloudflare != nil
             workers.append(Task { [weak self, audio] in
-                var recording = CommandAudio()
+                var recording = CommandAudio(cloudflare: useCloudflare)
                 do {
                     for await data in audio {
                         try Task.checkCancellation()
@@ -188,7 +189,13 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             guard let http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
             guard (200..<300).contains(http.statusCode) else { throw Failure.cloudflareRejected(http.statusCode) }
             let text = try CloudflareTranscription.text(from: data)
-            if !stopped, !text.isEmpty { output.yield(.utterance(text)) }
+            if !stopped, !text.isEmpty {
+                if cloudflare.accepts(text) {
+                    output.yield(.utterance(text))
+                } else {
+                    output.yield(.unclear)
+                }
+            }
             return
         }
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!, timeoutInterval: 10)

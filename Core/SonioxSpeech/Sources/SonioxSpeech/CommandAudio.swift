@@ -4,6 +4,13 @@ import Foundation
 /// At 16 kHz each 20 ms frame contains 320 little-endian mono samples.
 struct CommandAudio {
     private static let frameSize = 640
+    private let cloudflare: Bool
+
+    init(cloudflare: Bool = false) { self.cloudflare = cloudflare }
+
+    // Preserve soft consonants and natural pauses for Cloudflare.
+    private var leadingFrames: Int { cloudflare ? 20 : 10 }
+    private var endingFrames: Int { cloudflare ? 35 : 25 }
     private var pending = Data()
     private var samples = Data()
     private var voicedFrames = 0
@@ -25,16 +32,19 @@ struct CommandAudio {
             }
             samples.append(frame)
             pending.removeFirst(Self.frameSize)
-            if energy > max(160, noiseFloor * 3) {
+            let threshold = cloudflare
+                ? (voicedFrames == 0 ? max(120, noiseFloor * 2.7) : max(100, noiseFloor * 1.9))
+                : max(160, noiseFloor * 3)
+            if energy > threshold {
                 voicedFrames += 1
                 quietFrames = 0
             } else if voicedFrames == 0 {
                 noiseFloor += (energy - noiseFloor) * 0.05
-                // Keep 200 ms of leading audio for soft consonants.
-                samples = samples.suffix(Self.frameSize * 10)
+                // Keep a rolling lead-in for soft consonants.
+                samples = samples.suffix(Self.frameSize * leadingFrames)
             } else {
                 quietFrames += 1
-                if quietFrames == 25 {
+                if quietFrames == endingFrames {
                     if voicedFrames >= 5 { clips.append(wav()) }
                     samples = Data()
                     voicedFrames = 0

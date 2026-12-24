@@ -6,6 +6,7 @@ import XCTest
 final class OpenRouterSpeechTests: XCTestCase {
     private let silence = Data(repeating: 0, count: 16_000)
     private let speech = audio(6_400)
+    private let cloudflareSilence = Data(repeating: 0, count: 22_400)
 
     func testCloudflareWhisperUsesSameAccountOnlyAndEmitsCommands() async throws {
         let session = TranscriptionStub.session(cloudflare: true)
@@ -14,7 +15,7 @@ final class OpenRouterSpeechTests: XCTestCase {
                                                     makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
         let recorder = EventRecorder(recognizer.events)
         try await recognizer.start(sampleRate: 16_000)
-        recognizer.append(pcm16: speech + silence + speech + silence + speech + silence)
+        recognizer.append(pcm16: speech + cloudflareSilence + speech + cloudflareSilence + speech + cloudflareSilence)
         try await eventually { recorder.finished }
         XCTAssertEqual(recorder.utterances, ["افتح الكيبورد"])
         XCTAssertEqual(recorder.failures.count, 1)
@@ -29,10 +30,46 @@ final class OpenRouterSpeechTests: XCTestCase {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? [String: Any])
         XCTAssertEqual(body["language"] as? String, "ar")
         XCTAssertEqual(body["task"] as? String, "transcribe")
+        XCTAssertEqual(body["beam_size"] as? Int, 5)
+        XCTAssertEqual(body["condition_on_previous_text"] as? Bool, false)
+        XCTAssertTrue((body["initial_prompt"] as? String)?.contains("اللهجات العربية") == true)
         let decoded = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(body["audio"] as? String)))
-        XCTAssertEqual(decoded.dropFirst(44), speech + silence)
+        XCTAssertEqual(decoded.dropFirst(44), speech + cloudflareSilence)
         XCTAssertNil(CloudflareTranscription(accountID: "https://other.example", language: "ar"))
         XCTAssertThrowsError(try CloudflareTranscription.text(from: Data(#"{"success":false,"result":{"text":"unexpected"}}"#.utf8)))
+    }
+
+    func testArabicAcceptsMixedNamesAndRejectsMismatchedScript() throws {
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar"))
+        XCTAssertTrue(provider.accepts("افتح تطبيق Google واكتب 1990"))
+        XCTAssertTrue(provider.accepts("افتح أغنية إليسا بتكون"))
+        XCTAssertTrue(provider.accepts("Google"))
+        XCTAssertFalse(provider.accepts("αυτά αγουν οι τελείς από το μόνο"))
+        XCTAssertFalse(provider.accepts("افتح привет"))
+        let english = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "en"))
+        let request = try english.request(wav: Data(), apiKey: "fake")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["language"] as? String, "en")
+        XCTAssertNil(body["initial_prompt"])
+    }
+
+    func testCloudflareKeepsNaturalPauseAndSoftTailInOneClip() throws {
+        var recorder = CommandAudio(cloudflare: true)
+        let lead = Data(repeating: 0, count: 12_800)
+        let pause = Data(repeating: 0, count: 17_920) // 560 ms
+        let soft = Data((0..<3200).flatMap { _ in [UInt8(125), UInt8(0)] })
+        XCTAssertTrue(try recorder.append(lead + speech + pause).isEmpty)
+        XCTAssertTrue(try recorder.append(speech + soft + silence).isEmpty)
+        let remainder = Data(repeating: 0, count: 6400)
+        let clips = try recorder.append(remainder)
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips.first?.dropFirst(44), lead + speech + pause + speech + soft + silence + remainder)
+    }
+
+    func testCloudflareQuietOnlyAndClickRemainNonCommands() throws {
+        var recorder = CommandAudio(cloudflare: true)
+        XCTAssertTrue(try recorder.append(cloudflareSilence + speech.prefix(640) + cloudflareSilence).isEmpty)
+        XCTAssertTrue(try recorder.append(cloudflareSilence).isEmpty)
     }
 
     func testClipBoundariesAndWAVAcrossOddSizedBuffers() throws {
@@ -57,6 +94,20 @@ final class OpenRouterSpeechTests: XCTestCase {
         var recorder = CommandAudio()
         XCTAssertTrue(try recorder.append(silence + speech.prefix(640) + silence).isEmpty)
         XCTAssertThrowsError(try recorder.append(Data(repeating: 42, count: 32_000 * 31)))
+    }
+
+    func testCloudflareWrongScriptIsNotAnExecutableUtterance() async throws {
+        let session = TranscriptionStub.session(cloudflare: true, wrongScript: true)
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar"))
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .whisperTurbo, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + cloudflareSilence + speech + cloudflareSilence + speech + cloudflareSilence)
+        try await eventually { recorder.finished }
+        XCTAssertTrue(recorder.events.contains(.unclear))
+        XCTAssertEqual(recorder.utterances, ["افتح Google"])
+        XCTAssertEqual(recorder.failures.count, 1)
     }
 
     func testScribeModelsSendPCMAndCommitOnlyOnce() async throws {
@@ -159,17 +210,19 @@ private final class TranscriptionStub: URLProtocol {
     private static var received: [URLRequest] = []
     private static var hang = false
     private static var cloudflare = false
+    private static var wrongScript = false
     private static var stopped = false
 
     static var requests: [URLRequest] { lock.withLock { received } }
     static var cancelled: Bool { lock.withLock { stopped } }
 
-    static func session(hang: Bool = false, cloudflare: Bool = false) -> URLSession {
+    static func session(hang: Bool = false, cloudflare: Bool = false, wrongScript: Bool = false) -> URLSession {
         lock.withLock {
             received = []
             stopped = false
             self.hang = hang
             self.cloudflare = cloudflare
+            self.wrongScript = wrongScript
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Self.self]
@@ -188,7 +241,9 @@ private final class TranscriptionStub: URLProtocol {
         let response = HTTPURLResponse(url: request.url!, statusCode: index == 3 ? 429 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let body: String
-        if Self.lock.withLock({ Self.cloudflare }) {
+        if Self.lock.withLock({ Self.wrongScript }) {
+            body = index == 1 ? #"{"success":true,"result":{"text":"αυτά αγουν"}}"# : #"{"success":true,"result":{"text":"افتح Google"}}"#
+        } else if Self.lock.withLock({ Self.cloudflare }) {
             body = index == 1 ? #"{"success":true,"result":{"text":" "}}"# : #"{"success":true,"result":{"text":" افتح الكيبورد "}}"#
         } else {
             body = index == 1 ? #"{"text":" "}"# : #"{"text":" Go home "}"#
