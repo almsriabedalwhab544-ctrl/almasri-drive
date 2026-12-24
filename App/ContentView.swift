@@ -105,7 +105,7 @@ struct ModelPickers: View {
     private var actionTitle: String {
         switch session.actionChoice {
         case .automatic: "تلقائي"
-        case .model(let id): session.actionCatalog.model(id).name
+        case .model(let id): id == ActionChoice.cloudflareID ? "Cloudflare · Gemma 4" : session.actionCatalog.model(id).name
         }
     }
 

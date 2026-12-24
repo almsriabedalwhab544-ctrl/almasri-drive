@@ -2,6 +2,13 @@ import XCTest
 @testable import Stardive
 
 final class ProviderKeyTests: XCTestCase {
+    func testCloudflareEndpointRestrictsHostAndAccount() {
+        XCTAssertEqual(CloudflareSettings.endpoint(for: String(repeating: "a", count: 32))?.host, "api.cloudflare.com")
+        XCTAssertNil(CloudflareSettings.endpoint(for: "https://example.org"))
+        XCTAssertNil(CloudflareSettings.endpoint(for: String(repeating: "/", count: 32)))
+        XCTAssertTrue(ActionChoice(rawValue: ActionChoice.cloudflareID)?.isCloudflare == true)
+    }
+
     func testKeyInput() {
         XCTAssertEqual(KeyProvider.cleaned("  example-key\n"), "example-key")
         for input in ["", " \n", "two words", "value\r\nHeader: other", "bad\u{0}key"] {

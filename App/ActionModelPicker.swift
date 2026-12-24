@@ -13,7 +13,8 @@ struct ActionModelPicker: View {
         NavigationStack {
             List {
                 if !searching {
-                    preferences
+                    if !session.actionChoice.isCloudflare { preferences }
+                    cloudflareOption
                 }
                 if catalog.failed {
                     Button {
@@ -39,6 +40,25 @@ struct ActionModelPicker: View {
             .refreshable { await catalog.refresh() }
             .task { await catalog.refresh() }
             .disabled(!session.canConfigure)
+        }
+    }
+
+    private var cloudflareOption: some View {
+        Section("مزود مستقل") {
+            Button { choose(.model(ActionChoice.cloudflareID)) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Cloudflare · Gemma 4 26B")
+                        Text("مباشر • حصة مجانية يومية • بدون OpenRouter")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if session.actionChoice.isCloudflare { checkmark }
+                }
+            }.buttonStyle(.plain)
+            if session.actionChoice.isCloudflare {
+                Button("الرجوع إلى OpenRouter") { choose(.automatic) }
+            }
         }
     }
 

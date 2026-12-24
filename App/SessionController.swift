@@ -110,7 +110,7 @@ final class SessionController: ObservableObject {
             let phone = try await connectRunner()
             try Task.checkCancellation()
             self.phone = phone
-            var config = AgentLoopConfig()
+            var config = AgentLoopConfig(sequentialUtterances: true, outcomePause: 0.15, correctionWindow: 0, startsWhileSpeaking: false, maxEarlyModelCalls: 0)
             if skipActionCountdowns { config.confirmationSeconds = 0 }
             let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config)
             self.loop = loop
@@ -231,6 +231,17 @@ final class SessionController: ObservableObject {
         let log = log
         func logged(_ model: ChatCompletionsActionModel) -> LoggedActionModel {
             LoggedActionModel(model: model, log: log)
+        }
+        if actionChoice.isCloudflare {
+            guard let key = SecretStore.get(.cloudflare) else { throw Failure.missingKey("Cloudflare") }
+            guard let endpoint = CloudflareSettings.endpoint else { throw Failure.missingKey("Cloudflare Account ID") }
+            let config = ChatCompletionsActionModel.Configuration(
+                endpoint: endpoint, apiKey: key, model: CloudflareSettings.model,
+                name: "Cloudflare Gemma 4", extraBody: [
+                    "max_completion_tokens": 512, "temperature": 0.1,
+                    "store": false, "chat_template_kwargs": ["enable_thinking": false]
+                ], timeout: 20)
+            return logged(ChatCompletionsActionModel(config))
         }
         let primary: (any ActionModel)?
         let secondary: (any ActionModel)?

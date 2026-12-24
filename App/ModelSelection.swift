@@ -30,6 +30,9 @@ enum ActionChoice: Equatable, RawRepresentable {
     case automatic
     case model(String)
 
+    static let cloudflareID = "cloudflare/gemma-4-26b-a4b-it"
+    var isCloudflare: Bool { rawValue == Self.cloudflareID }
+
     var primaryID: String {
         self == .automatic ? ActionPreset.deepSeek.rawValue : rawValue
     }

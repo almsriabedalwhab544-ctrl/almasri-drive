@@ -3,13 +3,22 @@ import Foundation
 enum KeyProvider: String, CaseIterable {
     case openRouter = "OpenRouter"
     case soniox = "Soniox"
+    case cloudflare = "Cloudflare"
 
     var account: SecretStore.Name {
-        self == .openRouter ? .openrouter : .soniox
+        switch self {
+        case .openRouter: .openrouter
+        case .soniox: .soniox
+        case .cloudflare: .cloudflare
+        }
     }
 
     var dashboard: URL {
-        URL(string: self == .openRouter ? "https://openrouter.ai/settings/keys" : "https://console.soniox.com/")!
+        switch self {
+        case .openRouter: URL(string: "https://openrouter.ai/settings/keys")!
+        case .soniox: URL(string: "https://console.soniox.com/")!
+        case .cloudflare: URL(string: "https://dash.cloudflare.com/")!
+        }
     }
 
     static func cleaned(_ input: String) -> String? {
@@ -19,6 +28,19 @@ enum KeyProvider: String, CaseIterable {
     }
 
     func request(key: String) -> URLRequest {
+        if self == .cloudflare {
+            let endpoint = CloudflareSettings.endpoint ?? URL(string: "https://api.cloudflare.com/")!
+            var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "model": CloudflareSettings.model, "messages": [["role": "user", "content": "Reply OK"]],
+                "max_completion_tokens": 16, "stream": false, "store": false,
+                "chat_template_kwargs": ["enable_thinking": false]
+            ])
+            return request
+        }
         let endpoint = self == .openRouter ? "https://openrouter.ai/api/v1/key" : "https://api.soniox.com/v1/models"
         var request = URLRequest(url: URL(string: endpoint)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -45,13 +67,19 @@ enum KeyProvider: String, CaseIterable {
         case 429: return .limited
         case 200:
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let valid = self == .openRouter ? json?["data"] is [String: Any] : json?["models"] is [[String: Any]]
+            let valid: Bool
+            switch self {
+            case .openRouter: valid = json?["data"] is [String: Any]
+            case .soniox: valid = json?["models"] is [[String: Any]]
+            case .cloudflare: valid = !(json?["choices"] as? [[String: Any]] ?? []).isEmpty
+            }
             return valid ? .accepted : .unavailable
         default: return .unavailable
         }
     }
 
     func check(key: String) async -> Check {
+        guard self != .cloudflare || CloudflareSettings.endpoint != nil else { return .rejected }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {

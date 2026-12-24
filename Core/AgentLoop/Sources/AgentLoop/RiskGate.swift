@@ -49,14 +49,16 @@ enum RiskGate {
         ["send"], ["resend"], ["post"], ["repost"], ["reply"], ["tweet"], ["retweet"], ["publish"], ["submit"],
         ["pay"], ["buy"], ["purchase"], ["subscribe"], ["donate"], ["checkout"], ["transfer"], ["confirm"],
         ["place", "order"], ["order", "now"], ["complete", "order"],
+        ["إرسال"], ["ارسال"], ["أرسل"], ["نشر"], ["دفع"], ["شراء"], ["تأكيد"],
     ]
 
     /// Words that name destroying something.
-    private static let deleting: [[String]] = [["delete"], ["remove"], ["erase"], ["trash"]]
+    private static let deleting: [[String]] = [["delete"], ["remove"], ["erase"], ["trash"], ["حذف"], ["إزالة"], ["ازالة"]]
 
     /// Words in a text field's name that mark it as a message or comment box.
     private static let messaging: [[String]] = [
         ["message"], ["imessage"], ["reply"], ["comment"], ["chat"], ["send"], ["post"], ["tweet"],
+        ["رسالة"], ["محادثة"], ["تعليق"], ["إرسال"], ["ارسال"],
     ]
 
     private static func isNeverRisky(_ element: ScreenElement) -> Bool {

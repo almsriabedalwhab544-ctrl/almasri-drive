@@ -3,6 +3,7 @@ import Foundation
 /// Limits and timings of an `AgentLoop`.
 public struct AgentLoopConfig: Sendable {
     /// Phone actions one task may perform before it is stopped with an error.
+    public var sequentialUtterances: Bool
     public var maxActions: Int
     /// Model calls one task may make before it is stopped with an error. A task always makes
     /// its first call.
@@ -37,6 +38,7 @@ public struct AgentLoopConfig: Sendable {
     public var tapGatherPause: TimeInterval
 
     public init(
+        sequentialUtterances: Bool = false,
         maxActions: Int = 25,
         maxModelCalls: Int = 12,
         confirmationSeconds: Int = 3,
@@ -50,6 +52,7 @@ public struct AgentLoopConfig: Sendable {
         maxTapsTogether: Int = 8,
         tapGatherPause: TimeInterval = 0.04
     ) {
+        self.sequentialUtterances = sequentialUtterances
         self.maxActions = maxActions
         self.maxModelCalls = maxModelCalls
         self.confirmationSeconds = confirmationSeconds

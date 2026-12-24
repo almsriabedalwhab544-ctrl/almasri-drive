@@ -85,6 +85,7 @@ public actor AgentLoop {
     private var work: Task<Void, Never>?
     /// Pieces of work started and not yet finished, the cancelled ones still unwinding included.
     private var unfinishedWork = 0
+    private var pendingUtterances: [String] = []
     private var isCountingDown = false
     /// The turn that has the phone, or is queued for it, and the assignment it works on.
     private var activeTurn: (serial: Int, assignmentID: Int)?
@@ -135,6 +136,25 @@ public actor AgentLoop {
     public func handle(utterance: String) {
         let heard = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
+        if config.sequentialUtterances {
+            if LocalCommand(utterance: heard) == .stop {
+                pendingUtterances.removeAll()
+                run(.stop, heard: heard)
+                return
+            }
+            // Do not stack commands behind a risky action awaiting confirmation.
+            if isCountingDown {
+                pendingUtterances.removeAll()
+                dismiss(showing: .halted("Cancelled", detail: heard))
+                return
+            }
+            if unfinishedWork > 0 {
+                if pendingUtterances.count < 4 { pendingUtterances.append(heard) }
+                return
+            }
+            // A complete spoken instruction is independent from the previous task.
+            assignment = nil
+        }
         if let command = LocalCommand(utterance: heard) {
             run(command, heard: heard)
             return
@@ -200,6 +220,7 @@ public actor AgentLoop {
         guard !heard.isEmpty else { return }
         if isCountingDown {
             isCountingDown = false
+            pendingUtterances.removeAll()
             work?.cancel()
             speechMoved()
             assignment?.endedAt = clock.now()
@@ -250,12 +271,20 @@ public actor AgentLoop {
             await previous?.value
             await body()
             self.unfinishedWork -= 1
+            if self.config.sequentialUtterances, self.unfinishedWork == 0 {
+                self.work = nil
+                if !self.pendingUtterances.isEmpty {
+                    let next = self.pendingUtterances.removeFirst()
+                    self.handle(utterance: next)
+                }
+            }
         }
     }
 
     /// Ends the task for good (it will not be corrected), shows `status`, then returns to listening.
     private func dismiss(showing status: AgentStatus) {
         assignment = nil
+        pendingUtterances.removeAll()
         emit(status)
         startWork { await self.returnToListening() }
     }
@@ -311,6 +340,7 @@ public actor AgentLoop {
             emit(.listening)
         } catch {
             guard !Task.isCancelled, let failure = error as? TaskFailure else { return }
+            pendingUtterances.removeAll()
             emit(.failed(failure))
             await returnToListening()
         }
@@ -329,10 +359,12 @@ public actor AgentLoop {
             if turn.isDone {
                 turn.metrics.outcome = .done
             } else if Task.isCancelled {
+                if config.sequentialUtterances { pendingUtterances.removeAll() }
                 turn.metrics.outcome = .interrupted
             } else {
                 let failure = error as? TaskFailure ?? .model(TaskFailure.describe(error))
                 end(turn.assignmentID)
+                pendingUtterances.removeAll()
                 emit(.failed(failure))
                 turn.metrics.outcome = .failed(failure.detail)
             }
@@ -464,6 +496,13 @@ public actor AgentLoop {
         guard let assignment, try owns(turn) else { throw CancellationError() }
         noteSentenceEnd(in: &turn)
         let early = !assignment.isSpoken
+        if config.sequentialUtterances, !early,
+           let actions = FastUtterance.actions(for: assignment.spoken, observation: observation, history: assignment.history) {
+            let reply = ReplyEvents()
+            for action in actions { reply.add(.action(action)) }
+            reply.end(.success(()))
+            return try await carryOut(reply, decidedFrom: observation, askedWhileHearing: nil, turn: &turn)
+        }
         if PostComposer.requested(assignment.spoken, on: observation) {
             if early {
                 _ = try await speechAfter(assignment.spoken, for: turn)

@@ -108,7 +108,7 @@ private struct ProviderRow: View {
                     .background(provider == .openRouter ? Color.blue : Color.indigo, in: .rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(provider.rawValue)
-                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : "تفريغ مباشر اختياري")
+                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : provider == .cloudflare ? "نموذج تحكم مستقل" : "تفريغ مباشر اختياري")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -132,6 +132,7 @@ private struct KeyEditor: View {
     let provider: KeyProvider
     @Binding var saved: Bool
     @EnvironmentObject private var session: SessionController
+    @AppStorage(CloudflareSettings.accountKey) private var cloudflareAccountID = ""
     @State private var draft = ""
     @State private var replacing = false
     @State private var confirmingRemoval = false
@@ -144,6 +145,16 @@ private struct KeyEditor: View {
 
     var body: some View {
         Form {
+            if provider == .cloudflare {
+                Section {
+                    TextField("Cloudflare Account ID", text: $cloudflareAccountID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .privacySensitive()
+                } footer: {
+                    Text("أدخل معرف الحساب من Workers AI ومفتاح API مخصص لـ Workers AI فقط.")
+                }
+            }
             Section {
                 if editing {
                     HStack {
@@ -178,7 +189,9 @@ private struct KeyEditor: View {
                 if replacing {
                     Text("The saved key stays in use until you save its replacement.")
                 } else {
-                    Text(provider == .openRouter
+                    Text(provider == .cloudflare
+                         ? "عند اختيار Cloudflare تُرسل الشاشة والأمر إلى Cloudflare فقط؛ راقب حد حسابك المجاني."
+                         : provider == .openRouter
                          ? "OpenRouter powers actions and can also transcribe your voice."
                          : "Soniox transcribes as you speak. Without a key, Automatic uses Apple Speech.")
                 }
@@ -195,7 +208,7 @@ private struct KeyEditor: View {
                         if testing { ProgressView() }
                     }
                 }
-                .disabled(editing && input == nil)
+                .disabled((editing && input == nil) || (provider == .cloudflare && CloudflareSettings.endpoint == nil))
                 .accessibilityIdentifier("test-key")
                 if let result {
                     Label(result.message, systemImage: result == .accepted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
