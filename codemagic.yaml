@@ -1,0 +1,35 @@
+workflows:
+  almasri-drive-unsigned:
+    name: ALMASRI DRIVE unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: '27.2'
+    scripts:
+      - name: Verify Xcode and generate project
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Test local commands
+        script: |
+          set -euo pipefail
+          cd Core/AgentLoop
+          swift test --filter LocalCommandTests
+      - name: Build and package unsigned IPA
+        script: |
+          set -euo pipefail
+          xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO STARDIVE_BUNDLE_PREFIX=io.github.danielou1208 build
+          app="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/Stardive.app"
+          test -d "$app/PlugIns/StardiveWidgets.appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 8
+          mkdir -p dist/Payload
+          ditto "$app" dist/Payload/Stardive.app
+          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v8.ipa)
+          (cd dist && shasum -a 256 ALMASRI-DRIVE-v8.ipa > SHA256SUMS)
+          unzip -t dist/ALMASRI-DRIVE-v8.ipa
+    artifacts:
+      - dist/ALMASRI-DRIVE-v8.ipa
+      - dist/SHA256SUMS
