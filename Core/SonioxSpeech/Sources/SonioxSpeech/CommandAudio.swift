@@ -33,7 +33,7 @@ struct CommandAudio {
             samples.append(frame)
             pending.removeFirst(Self.frameSize)
             let threshold = cloudflare
-                ? (voicedFrames == 0 ? max(120, noiseFloor * 2.7) : max(100, noiseFloor * 1.9))
+                ? (voicedFrames == 0 ? max(160, noiseFloor * 3) : max(100, noiseFloor * 1.9))
                 : max(160, noiseFloor * 3)
             if energy > threshold {
                 voicedFrames += 1
@@ -45,7 +45,7 @@ struct CommandAudio {
             } else {
                 quietFrames += 1
                 if quietFrames == endingFrames {
-                    if voicedFrames >= 5 { clips.append(wav()) }
+                    if voicedFrames >= (cloudflare ? 8 : 5) { clips.append(wav()) }
                     samples = Data()
                     voicedFrames = 0
                     quietFrames = 0

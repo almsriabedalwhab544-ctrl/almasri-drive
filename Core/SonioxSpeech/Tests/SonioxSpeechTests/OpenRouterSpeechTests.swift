@@ -32,11 +32,56 @@ final class OpenRouterSpeechTests: XCTestCase {
         XCTAssertEqual(body["task"] as? String, "transcribe")
         XCTAssertEqual(body["beam_size"] as? Int, 5)
         XCTAssertEqual(body["condition_on_previous_text"] as? Bool, false)
-        XCTAssertTrue((body["initial_prompt"] as? String)?.contains("اللهجات العربية") == true)
+        XCTAssertNil(body["initial_prompt"])
+        XCTAssertEqual(body["vad_filter"] as? Bool, true)
+        XCTAssertEqual(body["no_speech_threshold"] as? Double, 0.4)
         let decoded = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(body["audio"] as? String)))
         XCTAssertEqual(decoded.dropFirst(44), speech + cloudflareSilence)
         XCTAssertNil(CloudflareTranscription(accountID: "https://other.example", language: "ar"))
         XCTAssertThrowsError(try CloudflareTranscription.text(from: Data(#"{"success":false,"result":{"text":"unexpected"}}"#.utf8)))
+    }
+
+    func testNovaBinaryRequestUsesJordanianLanguageAndSameCloudflareEndpoint() throws {
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-JO", nova: true))
+        let request = try provider.request(wav: speech, apiKey: "test")
+        XCTAssertEqual(request.url?.host, "api.cloudflare.com")
+        XCTAssertTrue(request.url?.path.hasSuffix("/ai/run/@cf/deepgram/nova-3") == true)
+        let parameters = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(parameters.first { $0.name == "language" }?.value, "ar-JO")
+        XCTAssertEqual(parameters.first { $0.name == "numerals" }?.value, "true")
+        XCTAssertEqual(request.httpBody, speech)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/wav")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
+        XCTAssertTrue(provider.accepts("افتح Google واكتب 1990"))
+        XCTAssertFalse(provider.accepts("αυτά αγουν"))
+        XCTAssertEqual(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-EG", nova: true)?.language, "ar-EG")
+        XCTAssertEqual(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-JO")?.language, "ar")
+    }
+
+    func testNovaConfidenceAndResponseEnvelope() throws {
+        let direct = #"{"results":{"channels":[{"alternatives":[{"transcript":"افتح جوجل","confidence":0.97}]}]}}"#
+        let wrapped = #"{"success":true,"result":\#(direct)}"#
+        XCTAssertEqual(try CloudflareTranscription.novaText(from: Data(direct.utf8)), "افتح جوجل")
+        XCTAssertEqual(try CloudflareTranscription.novaText(from: Data(wrapped.utf8)), "افتح جوجل")
+        XCTAssertNil(try CloudflareTranscription.novaText(from: Data(#"{"results":{"channels":[{"alternatives":[{"transcript":"كلام غير واضح","confidence":0.25}]}]}}"#.utf8)))
+        XCTAssertNil(try CloudflareTranscription.novaText(from: Data(#"{"results":{"channels":[{"alternatives":[{"transcript":"غير واضح"}]}]}}"#.utf8)))
+        XCTAssertEqual(try CloudflareTranscription.novaText(from: Data(#"{"results":{"channels":[{"alternatives":[{"transcript":"","confidence":0}]}]}}"#.utf8)), "")
+        XCTAssertThrowsError(try CloudflareTranscription.novaText(from: Data(#"{"success":false,"result":null}"#.utf8)))
+    }
+
+    func testNovaTransportDoesNotExecuteLowConfidenceThenAcceptsClearSpeech() async throws {
+        let session = TranscriptionStub.session(cloudflare: true, nova: true)
+        let provider = try XCTUnwrap(CloudflareTranscription(accountID: String(repeating: "a", count: 32), language: "ar-JO", nova: true))
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .whisperTurbo, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + cloudflareSilence + speech + cloudflareSilence + speech + cloudflareSilence)
+        try await eventually { recorder.finished }
+        XCTAssertTrue(recorder.events.contains(.unclear))
+        XCTAssertEqual(recorder.utterances, ["افتح جوجل"])
+        XCTAssertEqual(recorder.failures.count, 1)
+        XCTAssertTrue(TranscriptionStub.requests.allSatisfy { $0.url?.host == "api.cloudflare.com" && $0.url?.path.hasSuffix("/ai/run/@cf/deepgram/nova-3") == true })
     }
 
     func testArabicAcceptsMixedNamesAndRejectsMismatchedScript() throws {
@@ -211,18 +256,20 @@ private final class TranscriptionStub: URLProtocol {
     private static var hang = false
     private static var cloudflare = false
     private static var wrongScript = false
+    private static var nova = false
     private static var stopped = false
 
     static var requests: [URLRequest] { lock.withLock { received } }
     static var cancelled: Bool { lock.withLock { stopped } }
 
-    static func session(hang: Bool = false, cloudflare: Bool = false, wrongScript: Bool = false) -> URLSession {
+    static func session(hang: Bool = false, cloudflare: Bool = false, wrongScript: Bool = false, nova: Bool = false) -> URLSession {
         lock.withLock {
             received = []
             stopped = false
             self.hang = hang
             self.cloudflare = cloudflare
             self.wrongScript = wrongScript
+            self.nova = nova
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Self.self]
@@ -241,7 +288,11 @@ private final class TranscriptionStub: URLProtocol {
         let response = HTTPURLResponse(url: request.url!, statusCode: index == 3 ? 429 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let body: String
-        if Self.lock.withLock({ Self.wrongScript }) {
+        if Self.lock.withLock({ Self.nova }) {
+            body = index == 1
+                ? #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"كلام غير واضح","confidence":0.3}]}]}}}"#
+                : #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"افتح جوجل","confidence":0.96}]}]}}}"#
+        } else if Self.lock.withLock({ Self.wrongScript }) {
             body = index == 1 ? #"{"success":true,"result":{"text":"αυτά αγουν"}}"# : #"{"success":true,"result":{"text":"افتح Google"}}"#
         } else if Self.lock.withLock({ Self.cloudflare }) {
             body = index == 1 ? #"{"success":true,"result":{"text":" "}}"# : #"{"success":true,"result":{"text":" افتح الكيبورد "}}"#

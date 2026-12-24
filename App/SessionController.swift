@@ -36,7 +36,15 @@ final class SessionController: ObservableObject {
         didSet { UserDefaults.standard.set(cloudflareThinking.rawValue, forKey: "cloudflareThinking") }
     }
     @Published var voiceChoice = VoiceChoice(rawValue: UserDefaults.standard.string(forKey: "voiceModel") ?? "") ?? .automatic {
-        didSet { UserDefaults.standard.set(voiceChoice.rawValue, forKey: "voiceModel") }
+        didSet {
+            UserDefaults.standard.set(voiceChoice.rawValue, forKey: "voiceModel")
+            if voiceChoice == .cloudflareNova, oldValue != .cloudflareNova {
+                if speechLanguage.isArabic { speechLanguage = .jordanian }
+                else if !SpeechLanguage.novaCases.contains(speechLanguage) { speechLanguage = .english }
+            } else if voiceChoice != .cloudflareNova, !SpeechLanguage.allCases.contains(speechLanguage) {
+                speechLanguage = speechLanguage.isArabic ? .defaultLanguage : .english
+            }
+        }
     }
     @Published var speechLanguage = SpeechLanguage.restored(UserDefaults.standard.string(forKey: "speechLanguage")) {
         didSet { UserDefaults.standard.set(speechLanguage.rawValue, forKey: "speechLanguage") }
@@ -296,13 +304,13 @@ final class SessionController: ObservableObject {
             }
         case .apple:
             speechName = "apple"
-        case .cloudflareWhisper:
+        case .cloudflareWhisper, .cloudflareNova:
             guard let key = SecretStore.get(.cloudflare) else { throw Failure.missingKey("Cloudflare") }
             guard CloudflareSettings.endpoint != nil,
                   let account = UserDefaults.standard.string(forKey: CloudflareSettings.accountKey) else { throw Failure.missingKey("Cloudflare Account ID") }
             recognizer = try OpenRouterSpeechRecognizer(cloudflareAPIKey: key, accountID: account,
-                                                        language: speechLanguage.isArabic ? "ar" : "en")
-            speechName = "Cloudflare Whisper Turbo"
+                                                        language: speechLanguage.rawValue, nova: voiceChoice == .cloudflareNova)
+            speechName = voiceChoice == .cloudflareNova ? "Cloudflare Nova-3" : "Cloudflare Whisper Turbo"
         case .openRouter(let model):
             guard let key = SecretStore.get(.openrouter) else { throw Failure.missingKey("OpenRouter") }
             recognizer = OpenRouterSpeechRecognizer(apiKey: key, model: model)

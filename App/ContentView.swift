@@ -142,7 +142,7 @@ struct ModelPickers: View {
                 Divider()
                 LabeledContent {
                     Picker("تحويل الصوت", selection: $session.voiceChoice) {
-                        ForEach([VoiceChoice.cloudflareWhisper, .automatic, .soniox, .apple], id: \.self) { choice in
+                        ForEach([VoiceChoice.cloudflareNova, .cloudflareWhisper, .automatic, .soniox, .apple], id: \.self) { choice in
                             Text(choice.title).tag(choice)
                         }
                         Section("OpenRouter · Live (alpha)") {
@@ -161,7 +161,7 @@ struct ModelPickers: View {
                 Divider()
                 LabeledContent {
                     Picker("لغة الكلام", selection: $session.speechLanguage) {
-                        ForEach(SpeechLanguage.allCases, id: \.self) { language in
+                        ForEach(session.voiceChoice == .cloudflareNova ? SpeechLanguage.novaCases : SpeechLanguage.allCases, id: \.self) { language in
                             Text(language.title).tag(language)
                         }
                     }
@@ -198,6 +198,7 @@ struct ModelPickers: View {
         case .automatic: return "يستخدم Soniox إذا توفر مفتاحه، وإلا يستخدم Apple Speech."
         case .apple: return "يستخدم Apple التعرف على الكلام على الجهاز عند توفره."
         case .soniox: return "تفريغ صوتي مباشر بمفتاح Soniox."
+        case .cloudflareNova: return "Nova-3 باللهجات العربية، بعد وقفة قصيرة. يستخدم مفتاح Cloudflare نفسه وحصته اليومية."
         case .cloudflareWhisper: return "يحوّل Cloudflare كلامك بعد وقفة قصيرة، باستخدام نفس المفتاح والحصة اليومية."
         case .openRouter(let model):
             return model.isLive

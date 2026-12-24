@@ -52,8 +52,8 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
                   makeSocket: { URLSessionSonioxSocket(request: $0) })
     }
 
-    public init(cloudflareAPIKey: String, accountID: String, language: String) throws {
-        guard let provider = CloudflareTranscription(accountID: accountID, language: language) else { throw Failure.cloudflareAccount }
+    public init(cloudflareAPIKey: String, accountID: String, language: String, nova: Bool = false) throws {
+        guard let provider = CloudflareTranscription(accountID: accountID, language: language, nova: nova) else { throw Failure.cloudflareAccount }
         self.init(apiKey: cloudflareAPIKey, model: .whisperTurbo, session: URLSession(configuration: .ephemeral),
                   makeSocket: { URLSessionSonioxSocket(request: $0) }, cloudflare: provider)
     }
@@ -188,8 +188,12 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
             guard (200..<300).contains(http.statusCode) else { throw Failure.cloudflareRejected(http.statusCode) }
-            let text = try CloudflareTranscription.text(from: data)
-            if !stopped, !text.isEmpty {
+            let transcript: String? = cloudflare.nova
+                ? try CloudflareTranscription.novaText(from: data)
+                : try CloudflareTranscription.text(from: data)
+            guard !stopped else { return }
+            guard let text = transcript else { output.yield(.unclear); return }
+            if !text.isEmpty {
                 if cloudflare.accepts(text) {
                     output.yield(.utterance(text))
                 } else {

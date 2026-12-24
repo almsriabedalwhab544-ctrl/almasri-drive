@@ -5,29 +5,45 @@ import Foundation
 struct CloudflareTranscription: Sendable {
     let endpoint: URL
     let language: String
+    let nova: Bool
+    private static let arabicDialects = ["ar", "ar-AE", "ar-SA", "ar-QA", "ar-KW", "ar-SY", "ar-LB", "ar-PS", "ar-JO", "ar-EG", "ar-SD", "ar-TD", "ar-MA", "ar-DZ", "ar-TN", "ar-IQ", "ar-IR"]
+    private static let englishDialects = ["en", "en-US", "en-GB", "en-AU", "en-IN", "en-NZ", "en-CA"]
 
-    init?(accountID: String, language: String) {
+    init?(accountID: String, language: String, nova: Bool = false) {
         let id = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }),
-              let url = URL(string: "https://api.cloudflare.com/client/v4/accounts/\(id)/ai/run/@cf/openai/whisper-large-v3-turbo") else { return nil }
+              let url = URL(string: "https://api.cloudflare.com/client/v4/accounts/\(id)/ai/run/\(nova ? "@cf/deepgram/nova-3" : "@cf/openai/whisper-large-v3-turbo")") else { return nil }
         endpoint = url
-        self.language = language == "en" ? "en" : "ar"
+        self.nova = nova
+        let primary = language.lowercased().split(separator: "-").first == "en" ? "en" : "ar"
+        self.language = nova ? ((Self.arabicDialects + Self.englishDialects).first { $0.caseInsensitiveCompare(language) == .orderedSame } ?? primary) : primary
     }
 
     func request(wav: Data, apiKey: String) throws -> URLRequest {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if nova {
+            // Workers AI's binary REST endpoint accepts containerized audio
+            // and model settings in the query, not a Whisper JSON body.
+            var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            url.queryItems = [
+                .init(name: "language", value: language),
+                .init(name: "numerals", value: "true"),
+                .init(name: "punctuate", value: "false")
+            ]
+            request.url = url.url
+            request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+            request.httpBody = wav
+            return request
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var payload: [String: Any] = [
+        let payload: [String: Any] = [
             "audio": wav.base64EncodedString(),
             "task": "transcribe", "language": language,
-            "condition_on_previous_text": false, "beam_size": 5
+            "condition_on_previous_text": false, "beam_size": 5,
+            "vad_filter": true, "no_speech_threshold": 0.4, "log_prob_threshold": -0.7
         ]
-        // Context, not example commands: avoid inducing an action in silence.
-        if language == "ar" {
-            payload["initial_prompt"] = "الكلام بالعربية الفصحى واللهجات العربية المختلفة. أسماء الأشخاص والأماكن والتطبيقات والأرقام والكلمات الأجنبية كما نُطقت."
-        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return request
     }
@@ -35,7 +51,7 @@ struct CloudflareTranscription: Sendable {
     /// Arabic commands may contain Latin app names and numbers, but unrelated
     /// alphabetic scripts should not become executable commands in Arabic mode.
     func accepts(_ text: String) -> Bool {
-        guard language == "ar" else { return true }
+        guard language == "ar" || language.hasPrefix("ar-") else { return true }
         return text.unicodeScalars.allSatisfy { scalar in
             guard CharacterSet.letters.contains(scalar) else { return true }
             switch scalar.value {
@@ -45,6 +61,36 @@ struct CloudflareTranscription: Sendable {
             default: return false
             }
         }
+    }
+
+    /// Accept direct Deepgram responses and Workers AI's standard envelope.
+    /// Nil means uncertain speech and must never be forwarded as a command.
+    static func novaText(from data: Data) throws -> String? {
+        struct Results: Decodable {
+            struct Channel: Decodable {
+                struct Alternative: Decodable {
+                    let transcript: String
+                    let confidence: Double?
+                }
+                let alternatives: [Alternative]
+            }
+            let channels: [Channel]
+        }
+        struct Response: Decodable { let results: Results }
+        struct Envelope: Decodable { let success: Bool; let result: Response? }
+        let result: Response
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
+            guard envelope.success, let response = envelope.result else { throw OpenRouterSpeechRecognizer.Failure.cloudflareInvalidReply }
+            result = response
+        } else {
+            guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw OpenRouterSpeechRecognizer.Failure.cloudflareInvalidReply }
+            result = response
+        }
+        guard let alternative = result.results.channels.first?.alternatives.first else { return "" }
+        let text = alternative.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "" }
+        guard let confidence = alternative.confidence, confidence.isFinite, confidence >= 0.72, confidence <= 1 else { return nil }
+        return text
     }
 
     static func text(from data: Data) throws -> String {
