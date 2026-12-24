@@ -16,6 +16,7 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     enum Failure: LocalizedError {
         case cannotStart, tooLong, overrun, rejected(Int), invalidReply, disconnected
         case cloudflareAccount, cloudflareRejected(Int, String?), cloudflareInvalidReply
+        case deepgramRejected(Int, String?), deepgramInvalidReply
 
         var errorDescription: String? {
             switch self {
@@ -23,6 +24,9 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             case .cloudflareRejected(let code, let detail):
                 "Cloudflare transcription failed (HTTP \(code)). " + (detail ?? "No provider error detail available.")
             case .cloudflareInvalidReply: "Cloudflare returned an invalid transcription."
+            case .deepgramRejected(let code, let detail):
+                "Deepgram transcription failed (HTTP \(code)). " + (detail ?? "Check your Deepgram key and remaining credits.")
+            case .deepgramInvalidReply: "Deepgram returned an invalid transcription."
             case .cannotStart: "Start a new speech session with 16 kHz audio."
             case .tooLong: "No pause detected for 30 seconds. Try a shorter command in a quieter place."
             case .overrun: "Transcription fell behind. Start a new session."
@@ -58,6 +62,12 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
         guard let provider = CloudflareTranscription(accountID: accountID, language: language, nova: nova) else { throw Failure.cloudflareAccount }
         self.init(apiKey: cloudflareAPIKey, model: .whisperTurbo, session: URLSession(configuration: .ephemeral),
                   makeSocket: { URLSessionSonioxSocket(request: $0) }, cloudflare: provider)
+    }
+
+    public init(deepgramAPIKey: String, language: String) {
+        self.init(apiKey: deepgramAPIKey, model: .nova, session: URLSession(configuration: .ephemeral),
+                  makeSocket: { URLSessionSonioxSocket(request: $0) },
+                  cloudflare: CloudflareTranscription(deepgramLanguage: language))
     }
 
     init(apiKey: String, model: Model, session: URLSession,
@@ -188,13 +198,13 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             let request = try cloudflare.request(wav: wav, apiKey: apiKey, autoDetect: novaAutoDetect)
             var (data, response) = try await session.data(for: request, delegate: CloudflareNoRedirects())
             try Task.checkCancellation()
-            guard var http = response as? HTTPURLResponse else { throw Failure.cloudflareInvalidReply }
+            guard var http = response as? HTTPURLResponse else { throw cloudflare.isDeepgram ? Failure.deepgramInvalidReply : Failure.cloudflareInvalidReply }
             var usedAutoDetect = novaAutoDetect
             let secrets = [apiKey, cloudflare.endpoint.path.split(separator: "/").dropFirst(3).first.map(String.init) ?? ""]
             let firstError = CloudflareTranscription.errorDetail(from: data, secrets: secrets)
             // Only a rejected Arabic Nova language request is eligible for one
             // same-provider retry, never another provider or a quota/permission error.
-            if http.statusCode == 400 && cloudflare.nova && cloudflare.isArabic && !novaAutoDetect {
+            if http.statusCode == 400 && cloudflare.nova && !cloudflare.isDeepgram && cloudflare.isArabic && !novaAutoDetect {
                 usedAutoDetect = true
                 let retry = try cloudflare.request(wav: wav, apiKey: apiKey, autoDetect: true)
                 (data, response) = try await session.data(for: retry, delegate: CloudflareNoRedirects())
@@ -204,11 +214,16 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             }
             guard (200..<300).contains(http.statusCode) else {
                 let detail = CloudflareTranscription.errorDetail(from: data, secrets: secrets) ?? firstError
-                throw Failure.cloudflareRejected(http.statusCode, detail)
+                throw cloudflare.isDeepgram ? Failure.deepgramRejected(http.statusCode, detail) : Failure.cloudflareRejected(http.statusCode, detail)
             }
-            let transcript: String? = cloudflare.nova
-                ? try CloudflareTranscription.novaText(from: data)
-                : try CloudflareTranscription.text(from: data)
+            let transcript: String?
+            do {
+                transcript = cloudflare.nova
+                    ? try CloudflareTranscription.novaText(from: data)
+                    : try CloudflareTranscription.text(from: data)
+            } catch {
+                throw cloudflare.isDeepgram ? Failure.deepgramInvalidReply : Failure.cloudflareInvalidReply
+            }
             guard !stopped else { return }
             guard let text = transcript else { output.yield(.unclear); return }
             if !text.isEmpty {

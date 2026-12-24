@@ -38,10 +38,10 @@ final class SessionController: ObservableObject {
     @Published var voiceChoice = VoiceChoice(rawValue: UserDefaults.standard.string(forKey: "voiceModel") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(voiceChoice.rawValue, forKey: "voiceModel")
-            if voiceChoice == .cloudflareNova, oldValue != .cloudflareNova {
+            if voiceChoice.usesNovaLanguageList, oldValue != voiceChoice {
                 if speechLanguage.isArabic { speechLanguage = .jordanian }
                 else if !SpeechLanguage.novaCases.contains(speechLanguage) { speechLanguage = .english }
-            } else if voiceChoice != .cloudflareNova, !SpeechLanguage.allCases.contains(speechLanguage) {
+            } else if !voiceChoice.usesNovaLanguageList, !SpeechLanguage.allCases.contains(speechLanguage) {
                 speechLanguage = speechLanguage.isArabic ? .defaultLanguage : .english
             }
         }
@@ -304,6 +304,10 @@ final class SessionController: ObservableObject {
             }
         case .apple:
             speechName = "apple"
+        case .deepgramNova:
+            guard let key = SecretStore.get(.deepgram) else { throw Failure.missingKey("Deepgram") }
+            recognizer = OpenRouterSpeechRecognizer(deepgramAPIKey: key, language: speechLanguage.rawValue)
+            speechName = "Deepgram Nova-3"
         case .cloudflareWhisper, .cloudflareNova:
             guard let key = SecretStore.get(.cloudflare) else { throw Failure.missingKey("Cloudflare") }
             guard CloudflareSettings.endpoint != nil,

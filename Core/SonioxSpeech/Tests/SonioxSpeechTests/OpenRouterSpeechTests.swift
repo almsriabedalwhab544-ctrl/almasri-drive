@@ -91,6 +91,51 @@ final class OpenRouterSpeechTests: XCTestCase {
         XCTAssertTrue(requests[1].url?.query?.contains("detect_language=true") == true)
     }
 
+    func testDirectDeepgramRequestKeepsAudioAndKeyOnDirectEndpoint() throws {
+        let provider = CloudflareTranscription(deepgramLanguage: "ar-JO")
+        let request = try provider.request(wav: speech, apiKey: "deepgram-test")
+        XCTAssertEqual(request.url?.host, "api.deepgram.com")
+        XCTAssertEqual(request.url?.path, "/v1/listen")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Token deepgram-test")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/wav")
+        XCTAssertEqual(request.httpBody, speech)
+        let items = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items, [URLQueryItem(name: "model", value: "nova-3"), URLQueryItem(name: "language", value: "ar-JO")])
+    }
+
+    func testDirectDeepgramDoesNotRetryArabic400() async throws {
+        let provider = CloudflareTranscription(deepgramLanguage: "ar-JO")
+        let session = TranscriptionStub.session(nova: true, nova400: true)
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .nova, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + cloudflareSilence)
+        try await eventually { recorder.finished }
+        XCTAssertTrue(recorder.utterances.isEmpty)
+        XCTAssertEqual(TranscriptionStub.requests.count, 1)
+        XCTAssertTrue(recorder.failures.first?.contains("Deepgram") == true)
+        XCTAssertTrue(recorder.failures.first?.contains("Unsupported language") == true)
+    }
+
+    func testDirectDeepgramClearArabicUsesOnlyDirectProvider() async throws {
+        let provider = CloudflareTranscription(deepgramLanguage: "ar-JO")
+        let session = TranscriptionStub.session(nova: true)
+        let recognizer = OpenRouterSpeechRecognizer(apiKey: "fake", model: .nova, session: session,
+                                                    makeSocket: { _ in fatalError("Not a live socket") }, cloudflare: provider)
+        let recorder = EventRecorder(recognizer.events)
+        try await recognizer.start(sampleRate: 16_000)
+        recognizer.append(pcm16: speech + cloudflareSilence + speech + cloudflareSilence + speech + cloudflareSilence)
+        try await eventually { recorder.finished }
+        XCTAssertTrue(recorder.events.contains(.unclear))
+        XCTAssertEqual(recorder.utterances, ["افتح جوجل"])
+        XCTAssertEqual(TranscriptionStub.requests.count, 3)
+        XCTAssertTrue(TranscriptionStub.requests.allSatisfy {
+            $0.url?.host == "api.deepgram.com" && $0.value(forHTTPHeaderField: "Authorization") == "Token fake"
+        })
+    }
+
     func testNovaConfidenceAndResponseEnvelope() throws {
         let direct = #"{"results":{"channels":[{"alternatives":[{"transcript":"افتح جوجل","confidence":0.97}]}]}}"#
         let wrapped = #"{"success":true,"result":\#(direct)}"#
@@ -329,6 +374,10 @@ private final class TranscriptionStub: URLProtocol {
             body = index == 1
                 ? #"{"success":false,"errors":[{"code":7003,"message":"Unsupported language"}]}"#
                 : #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"Open Google","confidence":0.99}]}]}}}"#
+        } else if Self.lock.withLock({ Self.nova }) && request.url?.host == "api.deepgram.com" {
+            body = index == 1
+                ? #"{"results":{"channels":[{"alternatives":[{"transcript":"كلام غير واضح","confidence":0.3}]}]}}"#
+                : #"{"results":{"channels":[{"alternatives":[{"transcript":"افتح جوجل","confidence":0.96}]}]}}"#
         } else if Self.lock.withLock({ Self.nova }) {
             body = index == 1
                 ? #"{"success":true,"result":{"results":{"channels":[{"alternatives":[{"transcript":"كلام غير واضح","confidence":0.3}]}]}}}"#

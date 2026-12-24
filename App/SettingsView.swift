@@ -108,7 +108,7 @@ private struct ProviderRow: View {
                     .background(provider == .openRouter ? Color.blue : Color.indigo, in: .rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(provider.rawValue)
-                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : provider == .cloudflare ? "التحكم وتفريغ الصوت" : "تفريغ مباشر اختياري")
+                    Text(provider == .openRouter ? "التحكم وتفريغ الصوت" : provider == .cloudflare ? "التحكم وتفريغ الصوت" : provider == .deepgram ? "Nova-3 العربية مباشرة" : "تفريغ مباشر اختياري")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -193,6 +193,8 @@ private struct KeyEditor: View {
                          ? "عند اختيار Cloudflare تُرسل الشاشة والأمر إلى Cloudflare فقط؛ راقب حد حسابك المجاني."
                          : provider == .openRouter
                          ? "OpenRouter powers actions and can also transcribe your voice."
+                         : provider == .deepgram
+                         ? "أدخل مفتاح Deepgram الخاص بك لتفريغ الصوت. لا يُرسل الصوت إليه إلا عند اختيار Deepgram Nova-3؛ راقب رصيدك ولا تضف طريقة دفع إذا كنت تريد التجربة المجانية فقط."
                          : "Soniox transcribes as you speak. Without a key, Automatic uses Apple Speech.")
                 }
             }

@@ -6,6 +6,7 @@ struct CloudflareTranscription: Sendable {
     let endpoint: URL
     let language: String
     let nova: Bool
+    let isDeepgram: Bool
     private static let arabicDialects = ["ar", "ar-AE", "ar-SA", "ar-QA", "ar-KW", "ar-SY", "ar-LB", "ar-PS", "ar-JO", "ar-EG", "ar-SD", "ar-TD", "ar-MA", "ar-DZ", "ar-TN", "ar-IQ", "ar-IR"]
     private static let englishDialects = ["en", "en-US", "en-GB", "en-AU", "en-IN", "en-NZ", "en-CA"]
 
@@ -15,8 +16,17 @@ struct CloudflareTranscription: Sendable {
               let url = URL(string: "https://api.cloudflare.com/client/v4/accounts/\(id)/ai/run/\(nova ? "@cf/deepgram/nova-3" : "@cf/openai/whisper-large-v3-turbo")") else { return nil }
         endpoint = url
         self.nova = nova
+        self.isDeepgram = false
         let primary = language.lowercased().split(separator: "-").first == "en" ? "en" : "ar"
         self.language = nova ? ((Self.arabicDialects + Self.englishDialects).first { $0.caseInsensitiveCompare(language) == .orderedSame } ?? primary) : primary
+    }
+
+    init(deepgramLanguage: String) {
+        endpoint = URL(string: "https://api.deepgram.com/v1/listen")!
+        nova = true
+        isDeepgram = true
+        let primary = deepgramLanguage.lowercased().split(separator: "-").first == "en" ? "en" : "ar"
+        language = (Self.arabicDialects + Self.englishDialects).first { $0.caseInsensitiveCompare(deepgramLanguage) == .orderedSame } ?? primary
     }
 
     var isArabic: Bool { language == "ar" || language.hasPrefix("ar-") }
@@ -24,16 +34,20 @@ struct CloudflareTranscription: Sendable {
     func request(wav: Data, apiKey: String, autoDetect: Bool = false) throws -> URLRequest {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue(isDeepgram ? "Token \(apiKey)" : "Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         if nova {
             // Workers AI's binary REST endpoint accepts containerized audio
             // and model settings in the query, not a Whisper JSON body.
             var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
             // First use a single language hint. If the provider rejects Arabic,
             // the documented same-model language detection path can be tried once.
-            url.queryItems = autoDetect
-                ? [.init(name: "detect_language", value: "true")]
-                : [.init(name: "language", value: language)]
+            if isDeepgram {
+                url.queryItems = [.init(name: "model", value: "nova-3"), .init(name: "language", value: language)]
+            } else {
+                url.queryItems = autoDetect
+                    ? [.init(name: "detect_language", value: "true")]
+                    : [.init(name: "language", value: language)]
+            }
             request.url = url.url
             request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
             request.httpBody = wav
@@ -73,7 +87,7 @@ struct CloudflareTranscription: Sendable {
         for secret in secrets where !secret.isEmpty {
             safe = safe.replacingOccurrences(of: secret, with: "[redacted]", options: .caseInsensitive)
         }
-        safe = safe.replacingOccurrences(of: #"(?i)bearer\s+[^\s,;]+"#, with: "[redacted]", options: .regularExpression)
+        safe = safe.replacingOccurrences(of: #"(?i)(?:bearer|token)\s+[^\s,;]+"#, with: "[redacted]", options: .regularExpression)
         safe = safe.replacingOccurrences(of: #"[A-Za-z0-9_+/=-]{48,}"#, with: "[redacted]", options: .regularExpression)
         safe = safe.components(separatedBy: CharacterSet.controlCharacters).joined(separator: " ")
         return String(safe.prefix(240)).trimmingCharacters(in: .whitespacesAndNewlines)

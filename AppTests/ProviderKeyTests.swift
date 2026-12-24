@@ -29,6 +29,14 @@ final class ProviderKeyTests: XCTestCase {
         }
     }
 
+    func testDeepgramKeyTestUsesDedicatedEndpointAndNoAudio() {
+        let request = KeyProvider.deepgram.request(key: "test")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.deepgram.com/v1/auth/token")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.httpBody)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Token test")
+    }
+
     func testChecksRequireAnAuthenticatedProviderReply() {
         let router = Data(#"{"data":{"label":"example"}}"#.utf8)
         let speech = Data(#"{"models":[{"id":"stt"}]}"#.utf8)

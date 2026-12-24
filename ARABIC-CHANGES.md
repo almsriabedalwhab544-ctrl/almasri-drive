@@ -16,3 +16,6 @@ Added selectable direct Cloudflare Whisper Large v3 Turbo speech recognition. Th
 
 ## Build 14
 Nova-3 requests now use only the selected language hint. On HTTP 400 in Arabic mode, at most one same-model automatic-language-detection retry is attempted for the same clip. Results without Arabic letters are rejected, never executed. A successful Arabic auto-detection path is reused for the session. Cloudflare errors now expose bounded provider error fields with credentials redacted, not raw responses. Cloudflare-hosted Nova language support is not guaranteed to match Deepgram's hosted models; live Arabic testing remains required.
+
+## Build 15
+Added opt-in Deepgram Nova-3 direct transcription with separate Keychain API key and documented Arabic dialect codes. Only the chosen provider receives the completed WAV clip; direct mode never retries through Cloudflare or OpenRouter. Existing action provider, confidence filter, safety settings and other speech choices remain unchanged. Device/API-key and Arabic live validation required.

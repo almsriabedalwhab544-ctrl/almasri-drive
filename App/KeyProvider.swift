@@ -4,12 +4,14 @@ enum KeyProvider: String, CaseIterable {
     case openRouter = "OpenRouter"
     case soniox = "Soniox"
     case cloudflare = "Cloudflare"
+    case deepgram = "Deepgram"
 
     var account: SecretStore.Name {
         switch self {
         case .openRouter: .openrouter
         case .soniox: .soniox
         case .cloudflare: .cloudflare
+        case .deepgram: .deepgram
         }
     }
 
@@ -18,6 +20,7 @@ enum KeyProvider: String, CaseIterable {
         case .openRouter: URL(string: "https://openrouter.ai/settings/keys")!
         case .soniox: URL(string: "https://console.soniox.com/")!
         case .cloudflare: URL(string: "https://dash.cloudflare.com/")!
+        case .deepgram: URL(string: "https://console.deepgram.com/")!
         }
     }
 
@@ -39,6 +42,11 @@ enum KeyProvider: String, CaseIterable {
                 "max_completion_tokens": 16, "stream": false, "store": false,
                 "chat_template_kwargs": ["enable_thinking": false]
             ])
+            return request
+        }
+        if self == .deepgram {
+            var request = URLRequest(url: URL(string: "https://api.deepgram.com/v1/auth/token")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+            request.setValue("Token \(key)", forHTTPHeaderField: "Authorization")
             return request
         }
         let endpoint = self == .openRouter ? "https://openrouter.ai/api/v1/key" : "https://api.soniox.com/v1/models"
@@ -72,6 +80,7 @@ enum KeyProvider: String, CaseIterable {
             case .openRouter: valid = json?["data"] is [String: Any]
             case .soniox: valid = json?["models"] is [[String: Any]]
             case .cloudflare: valid = !(json?["choices"] as? [[String: Any]] ?? []).isEmpty
+            case .deepgram: valid = json?.isEmpty == false && json?["err_code"] == nil && json?["error"] == nil
             }
             return valid ? .accepted : .unavailable
         default: return .unavailable
