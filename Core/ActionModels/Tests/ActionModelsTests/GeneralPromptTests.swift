@@ -21,6 +21,7 @@ final class GeneralPromptTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Completion check"))
         XCTAssertTrue(ActionPrompt.system().contains("وقف الأغنية"))
         XCTAssertTrue(ActionPrompt.system().contains("اكتب رقم <digits>"))
+        XCTAssertTrue(ActionPrompt.system().contains("افتح محادثة فلان على واتساب"))
         XCTAssertTrue(ActionPrompt.system().contains("لا ترسل"))
     }
 }

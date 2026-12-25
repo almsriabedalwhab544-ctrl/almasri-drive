@@ -291,6 +291,7 @@ final class FakeModel: ActionModel, @unchecked Sendable {
     let requests = Log<ModelRequest>()
     /// The index of each call whose reply the loop stopped reading before it finished.
     let cancelledCalls = Log<Int>()
+    private var deliveredAllSteps: Set<Int> = []
 
     /// Scripts the reply to the next unscripted call: these actions, then a normal finish.
     func reply(_ actions: Action...) {
@@ -323,11 +324,17 @@ final class FakeModel: ActionModel, @unchecked Sendable {
                         return
                     }
                 }
+                // The loop may stop reading once it has seen `done`; cancelling after every
+                // action was delivered is not cancelling a reply mid-flight.
+                self.lock.withLock { _ = self.deliveredAllSteps.insert(index) }
                 output.yield(.finished(Self.timing))
                 output.finish()
             }
             output.onTermination = { reason in
-                if case .cancelled = reason { self.cancelledCalls.append(index) }
+                if case .cancelled = reason,
+                   !self.lock.withLock({ self.deliveredAllSteps.contains(index) }) {
+                    self.cancelledCalls.append(index)
+                }
                 writer.cancel()
             }
         }

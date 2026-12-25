@@ -624,7 +624,7 @@ public actor AgentLoop {
                     announcedRisk = what
                 default:
                     if case .controlCenter = action,
-                       assignment?.history.contains(where: { $0.action == .controlCenter }) == true {
+                       assignment?.history.contains(where: { $0.action == .controlCenter && $0.outcome == "ok" }) == true {
                         throw TaskFailure.phone("Control Center did not expose a usable control. Stopped before repeating the gesture.")
                     }
                     guard trust.permits(action) else { return .lookAgain(afterTouching: touchedPhone) }
@@ -683,7 +683,8 @@ public actor AgentLoop {
                         together.append(next)
                         trustAfter = trustAfter.after(next, decidedFrom: observation)
                     }
-                    if (action.isTap || action.isTargetedGesture), clock.now().timeIntervalSince(observation.capturedAt) >= Self.tapFreshness {
+                    if (action.isTap || action.isTargetedGesture || action == .controlCenter),
+                       clock.now().timeIntervalSince(observation.capturedAt) >= Self.tapFreshness {
                         let fresh = try await onPhone { try await self.phone.observe(includeImage: false) }
                         guard (!openingPost || PostComposer.button(on: fresh) != nil),
                               together.allSatisfy({ fresh.stillShows($0, from: observation) }) else {

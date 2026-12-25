@@ -27,7 +27,7 @@ workflows:
         script: |
           set -euo pipefail
           cd Core/ActionModels
-          swift test --filter ChatCompletionsActionModelTests
+          swift test --filter "ChatCompletionsActionModelTests|GeneralPromptTests"
       - name: Test documented runner transports
         script: |
           set -euo pipefail

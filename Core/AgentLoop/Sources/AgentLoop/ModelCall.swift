@@ -25,6 +25,9 @@ struct ModelCall: Sendable {
     }
 
     func cancel() {
+        // A reply that already ended must not be cancelled: some model streams report a late
+        // cancellation as an interruption even though every event was delivered.
+        guard !events.hasEnded else { return }
         reader.cancel()
     }
 }
@@ -49,6 +52,9 @@ final class ReplyEvents: @unchecked Sendable {
     func end(_ result: Result<Void, Error>) {
         wake { if ending == nil { ending = result } }
     }
+
+    /// Whether the reply has ended, normally or with an error.
+    var hasEnded: Bool { lock.withLock { ending != nil } }
 
     /// The next event, waiting for it. Nil when the reply has ended, or when the reading task
     /// was cancelled; throws when the reply failed, once the events before the failure are read.

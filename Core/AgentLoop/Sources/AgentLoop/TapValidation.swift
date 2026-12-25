@@ -65,6 +65,11 @@ extension Observation {
     /// Compare everything under the old point, not just the element number. A sheet can
     /// cover the original button without removing it from the accessibility tree.
     func stillShows(_ action: Action, from old: Observation) -> Bool {
+        if case .controlCenter = action {
+            // The system gesture stays valid while the same app fills the same portrait screen.
+            return width > 0 && height > width && width == old.width && height == old.height
+                && appBundleID == old.appBundleID
+        }
         guard width == old.width, height == old.height, appBundleID == old.appBundleID,
               keyboardVisible == old.keyboardVisible, let point = old.point(of: action) else { return false }
         let previous = old.elements(atX: point.x, y: point.y)

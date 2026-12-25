@@ -74,10 +74,14 @@ extension Observation {
     /// Why `action` cannot be performed on this screen, or nil when it can be attempted.
     func problem(with action: Action) -> String? {
         switch action {
-        case .longPress(let index), .doubleTap(let index):
+        case .longPress(let index):
             if let target = element(index), target.kind != "SecureTextField", target.width > 0, target.height > 0,
                target.centerX >= 0, target.centerY >= 0, target.centerX <= width, target.centerY <= height { return nil }
             return "there is no safe visible element to hold"
+        case .doubleTap(let index):
+            if let target = element(index), target.kind != "SecureTextField", target.width > 0, target.height > 0,
+               target.centerX >= 0, target.centerY >= 0, target.centerX <= width, target.centerY <= height { return nil }
+            return "there is no safe visible element to double-tap"
         case .controlCenter where width <= 0 || height <= width:
             return "Control Center gesture requires a visible portrait screen"
         case .tap(let index) where element(index) == nil:

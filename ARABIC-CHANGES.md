@@ -29,3 +29,6 @@ Added opt-in Deepgram Nova-3 direct transcription with separate Keychain API key
 - Expand the bounded per-task budget to 40 actions and 18 model calls. Keep Deepgram selection and the existing user settings.
 - Mock tests do not prove a particular app or iPhone will expose every control; verify on-device after installation.
 - Owner-specific numeric chat command: "اكتب رقم N" writes and sends once only in a clearly identified chat composer; regular input remains typing only. Completion verification guards against a second committing action.
+- Follow-up references now include scroll commands such as "نزّل شوي" and "كمّل", and the prompt explicitly requires entering the actual WhatsApp conversation for "افتح محادثة فلان على واتساب", not merely opening the app.
+- Freshness re-checking covers Control Center; a stale attempt is skipped without blocking a fresh retry on the new screen. Targeted hold and double-tap rejections carry distinct messages.
+- Mock unit tests cover the full loop flows (WhatsApp search to conversation, numeric chat send once, stale Control Center, scroll follow-up). The fake model's cancellation counter no longer mislabels replies whose events were all delivered, removing a test race. Tests were run on Linux Swift 6.0.3; building the App target and live device checks still require Xcode/a real iPhone.
