@@ -1,36 +1,10 @@
-import SwiftUI
-
-struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var session: SessionController
-    @State private var showingCountdownWarning = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
                 Section {
-                    ForEach(KeyProvider.allCases, id: \.self) { provider in
-                        ProviderRow(provider: provider)
-                    }
+                    Toggle("يتطلب كلمة تنبيه (يا مصري)", isOn: $session.requireWakePhrase)
+                        .accessibilityIdentifier("require-wake-phrase")
                 } header: {
-                    Text("مفاتيح API")
+                    Text("الاستماع")
                 } footer: {
-                    Label("Keys are stored in this iPhone’s Keychain.", systemImage: "lock.fill")
-                }
-
-                Section("النماذج") {
-                    ModelPickers()
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-
-                Section {
-                    NavigationLink("التفضيلات والاختصارات والتصحيحات") { UserMemoryView() }
-                        .accessibilityIdentifier("user-memory")
-                } header: {
-                    Text("الذاكرة")
-                } footer: {
-                    Text("لا شيء يُحفظ دون تفعيلك الصريح. لا أسرار ولا محادثات تلقائيًا، ويمكنك الحذف في أي وقت.")
+                    Text("الاستماع يعمل فقط أثناء جلسة بدأتَها أنت وبواجهات iOS الرسمية (Speech/Microphone). عند التفعيل يتم تجاهل الكلام العشوائي ولا تُنفَّذ إلا الأوامر التي تبدأ بكلمة تنبيه مثل: \"يا مصري ...\". أمر الإيقاف يعمل دائماً. لا يوجد تسجيل خفي ولا التقاط لصوت التطبيقات الداخلية.")
                 }
 
                 Section {
@@ -134,6 +108,49 @@ private struct ProviderRow: View {
         }
         .accessibilityIdentifier("provider-\(provider.account.rawValue)")
         .onAppear { saved = SecretStore.get(provider.account) != nil }
+    }
+}
+
+private struct OperationLogView: View {
+    @EnvironmentObject private var session: SessionController
+    @State private var lines: [String] = []
+    @State private var confirmingClear = false
+
+    var body: some View {
+        List {
+            Section {
+                if lines.isEmpty {
+                    Text("لا يوجد سجل بعد")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            } footer: {
+                Text("السجل المحلي يحفظ ملخصات التشغيل والأخطاء فقط. يتم إخفاء النصوص المكتوبة/المنطوقة والأسرار قدر الإمكان، ويمكنك حذفه في أي وقت.")
+            }
+
+            Section {
+                Button("حذف السجل", role: .destructive) {
+                    confirmingClear = true
+                }
+                .disabled(lines.isEmpty)
+                .accessibilityIdentifier("clear-operation-log")
+            }
+        }
+        .navigationTitle("سجل العمليات")
+        .onAppear { lines = session.recentLog }
+        .refreshable { lines = session.recentLog }
+        .confirmationDialog("حذف سجل العمليات؟", isPresented: $confirmingClear, titleVisibility: .visible) {
+            Button("حذف", role: .destructive) {
+                session.clearLog()
+                lines = []
+            }
+            Button("إلغاء", role: .cancel) {}
+        }
     }
 }
 

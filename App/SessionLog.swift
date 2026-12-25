@@ -2,26 +2,55 @@ import ActionModels
 import Foundation
 import StardiveProtocol
 
-/// An in-memory record of what the app's sessions did since it launched, read through the
-/// debug endpoint. Times are seconds since launch.
+/// A local, bounded record of what the app's sessions did. Sensitive content is redacted before
+/// storage: no API keys, no typed/dictated text bodies, no raw utterance content.
 final class SessionLog: @unchecked Sendable {
+    struct Entry: Codable, Sendable {
+        let at: Double
+        let line: String
+    }
+
     private let lock = NSLock()
-    private var lines: [String] = []
+    private var lines: [Entry] = []
     private var taps: [String] = []
     private let limit = 400
+    private let tapLimit = 20
     private let started = Date()
+    private let fileURL: URL?
+    private let persist: Bool
+
+    init(fileURL: URL? = SessionLog.defaultFileURL(), persist: Bool = true) {
+        self.fileURL = fileURL
+        self.persist = persist
+        if persist, let fileURL, let data = try? Data(contentsOf: fileURL),
+           let saved = try? JSONDecoder().decode([Entry].self, from: data) {
+            lines = Array(saved.suffix(limit))
+        }
+    }
+
+    static func defaultFileURL() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        return base.appendingPathComponent("ALMASRI-DRIVE", isDirectory: true).appendingPathComponent("operation-log.json")
+    }
 
     func add(_ line: String) {
-        let stamp = String(format: "%7.2f", Date().timeIntervalSince(started))
+        let safe = Self.redact(line)
+        let entry = Entry(at: Date().timeIntervalSince(started), line: safe)
         lock.lock()
-        lines.append("\(stamp)  \(line)")
+        lines.append(entry)
         if lines.count > limit { lines.removeFirst(lines.count - limit) }
+        let snapshot = lines
+        let fileURL = self.fileURL
+        let persist = self.persist
         lock.unlock()
+        guard persist, let fileURL else { return }
+        Self.save(snapshot, to: fileURL)
     }
 
     var recent: [String] {
         lock.lock(); defer { lock.unlock() }
-        return lines
+        return lines.map { String(format: "%7.2f  %@", $0.at, $0.line) }
     }
 
     var recentTaps: [String] {
@@ -30,6 +59,17 @@ final class SessionLog: @unchecked Sendable {
 
     func clearTaps() {
         lock.withLock { taps.removeAll() }
+    }
+
+    func clear() {
+        lock.lock()
+        lines.removeAll()
+        taps.removeAll()
+        let fileURL = self.fileURL
+        let persist = self.persist
+        lock.unlock()
+        guard persist, let fileURL else { return }
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     /// Keep this separate from the debug log: that log can contain transcripts and typed text.
@@ -52,10 +92,41 @@ final class SessionLog: @unchecked Sendable {
             return
         }
         let age = max(0, Date().timeIntervalSince(screen.capturedAt))
-        let line = String(format: "%@  ·  %.0f, %.0f  ·  %.1f s old", target, x, y, age)
+        let line = String(format: "%@  •  %.0f, %.0f  •  %.1f s old", target, x, y, age)
         lock.withLock {
             taps.append(line)
-            if taps.count > 20 { taps.removeFirst() }
+            if taps.count > tapLimit { taps.removeFirst() }
+        }
+    }
+
+    static func redact(_ line: String) -> String {
+        var safe = line
+        // Hide typed/dictated bodies from action lines.
+        safe = replace(pattern: #"(?i)\btype\s+"[^"]*""#, in: safe, with: "type \"[redacted]\"")
+        safe = replace(pattern: #"(?i)\btype\s+'[^']*'"#, in: safe, with: "type '[redacted]'")
+        safe = replace(pattern: #"(?i)\bsay\s+"[^"]*""#, in: safe, with: "say \"[redacted]\"")
+        safe = replace(pattern: #"(?i)\bquoted="[^"]*""#, in: safe, with: "quoted=\"[redacted]\"")
+        // Redact common secret/token shapes.
+        safe = replace(pattern: #"(?i)(sk-[A-Za-z0-9_\-]{8,}|Bearer\s+[A-Za-z0-9_\-\.]+|AIza[0-9A-Za-z\-_]{10,})"#, in: safe, with: "[redacted-secret]")
+        safe = replace(pattern: #"[A-Za-z0-9_\-]{32,}"#, in: safe, with: "[redacted-token]")
+        if safe.count > 500 { safe = String(safe.prefix(500)) + "…" }
+        return safe
+    }
+
+    private static func replace(pattern: String, in text: String, with replacement: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: replacement)
+    }
+
+    private static func save(_ entries: [Entry], to fileURL: URL) {
+        let directory = fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(entries)
+            try data.write(to: fileURL, options: [.atomic])
+        } catch {
+            // Logging must never crash the app.
         }
     }
 }
@@ -81,7 +152,7 @@ struct LoggedActionModel: ActionModel {
                         switch event {
                         case .action(let action):
                             actions += 1
-                            lines.append(ActionLine.format(action))
+                            lines.append(SessionLog.redact(ActionLine.format(action)))
                         case .finished(let timing):
                             log.add("\(name): \(actions) actions, first token \(Int(timing.firstTokenMs)) ms, first action \(Int(timing.firstActionMs)) ms, total \(Int(timing.totalMs)) ms (\(size)): \(lines.joined(separator: " | "))")
                         }
@@ -91,7 +162,7 @@ struct LoggedActionModel: ActionModel {
                 } catch {
                     let seconds = String(format: "%.2f", Date().timeIntervalSince(started))
                     let reason = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-                    log.add("\(name) failed after \(seconds) s with \(actions) actions: \(reason) (\(size))")
+                    log.add("\(name) failed after \(seconds) s with \(actions) actions: \(SessionLog.redact(reason)) (\(size))")
                     continuation.finish(throwing: error)
                 }
             }
@@ -113,7 +184,7 @@ struct LoggedPhone: PhoneControl {
 
     func perform(_ action: Action, decidedFrom observation: Observation) async throws {
         log.recordTap(action, on: observation)
-        try await timed({ ActionLine.format(action) }) { try await phone.perform(action, decidedFrom: observation) }
+        try await timed({ SessionLog.redact(ActionLine.format(action)) }) { try await phone.perform(action, decidedFrom: observation) }
     }
 
     func perform(taps: [Action], decidedFrom observation: Observation) async throws {
@@ -129,7 +200,7 @@ struct LoggedPhone: PhoneControl {
             log.add("  phone: \(what(result)) took \(milliseconds()) ms")
             return result
         } catch {
-            log.add("  phone: a request failed after \(milliseconds()) ms: \(error)")
+            log.add("  phone: a request failed after \(milliseconds()) ms: \(SessionLog.redact(String(describing: error)))")
             throw error
         }
     }

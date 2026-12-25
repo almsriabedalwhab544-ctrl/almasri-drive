@@ -54,6 +54,11 @@ final class SessionController: ObservableObject {
     @Published var skipActionCountdowns = UserDefaults.standard.bool(forKey: "skipActionCountdowns") {
         didSet { UserDefaults.standard.set(skipActionCountdowns, forKey: "skipActionCountdowns") }
     }
+    /// When enabled, voice utterances must include a wake phrase (e.g. "يا مصري") so random
+    /// speech in the room is ignored. Stop still works. Session start is always explicit.
+    @Published var requireWakePhrase = UserDefaults.standard.bool(forKey: "requireWakePhrase") {
+        didSet { UserDefaults.standard.set(requireWakePhrase, forKey: "requireWakePhrase") }
+    }
     @Published private(set) var isStarting = false
     @Published private(set) var isStopping = false
     @Published private(set) var isRunning = false
@@ -68,6 +73,7 @@ final class SessionController: ObservableObject {
     private let mic = MicCapture()
     private var appleSpeech: SpeechPipeline?
     private var inputMonitor: AudioInputMonitor?
+    private var speechRestartAttempts = 0
     private var speechTask: Task<Void, Never>?
     private var speechName = "off"
     private let island = IslandController()
@@ -126,6 +132,8 @@ final class SessionController: ObservableObject {
             var config = AgentLoopConfig(sequentialUtterances: true, maxActions: 40, maxModelCalls: 18, outcomePause: 0.15, correctionWindow: 0, startsWhileSpeaking: false, maxEarlyModelCalls: 0)
             config.verifyModelCompletion = true
             config.recentNavigationSeconds = 60
+            config.requireWakePhrase = requireWakePhrase
+            config.fastSimpleCommands = true
             if skipActionCountdowns { config.confirmationSeconds = 0 }
             let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config, memory: memory)
             self.loop = loop
@@ -151,6 +159,7 @@ final class SessionController: ObservableObject {
         }
 
         isRunning = true
+        speechRestartAttempts = 0
         monitorInput(listening: listening)
         startedAt = .now
         if !island.lastError.isEmpty { problem = island.lastError }
@@ -384,11 +393,13 @@ final class SessionController: ObservableObject {
         guard self.loop === loop else { return }
         switch event {
         case .partial(let text):
+            speechRestartAttempts = 0
             if phase == .listening { show(.listening, "Listening", heard: text) }
             await loop.handle(partial: text)
         case .utterance(let text):
+            speechRestartAttempts = 0
             utterances.append(text)
-            log.add("heard: \(text)")
+            log.add("heard utterance (\(text.count) chars)")
             await loop.handle(utterance: text)
         case .unclear:
             log.add("speech: rejected mismatched script")
@@ -397,6 +408,26 @@ final class SessionController: ObservableObject {
             }
         case .failed(let reason):
             log.add("speech failed: \(reason)")
+            // Transient speech/transcription failures should not kill the whole session when we can
+            // restart listening. This uses official speech APIs only and never touches the mic
+            // without an active user-started session.
+            if speechRestartAttempts < 2, isRunning, !isStopping, let loop = self.loop {
+                speechRestartAttempts += 1
+                problem = "مشكلة مؤقتة بالصوت، بحاول أرجع أسمع..."
+                show(.listening, "إعادة تشغيل الاستماع", heard: "")
+                let previous = detachInput()
+                await previous?.stop()
+                do {
+                    try prepareSpeech()
+                    try await startListening(loop: loop)
+                    problem = ""
+                    show(.listening, "Listening", heard: "")
+                    log.add("speech restarted after failure")
+                    return
+                } catch {
+                    log.add("speech restart failed: \(describe(error))")
+                }
+            }
             problem = reason
             await stop()
         }
@@ -406,7 +437,7 @@ final class SessionController: ObservableObject {
     func inject(utterance text: String) async {
         guard let loop, !text.isEmpty else { return }
         utterances.append(text)
-        log.add("injected: \(text)")
+        log.add("injected utterance (\(text.count) chars)")
         await loop.handle(utterance: text)
     }
 
@@ -463,6 +494,10 @@ final class SessionController: ObservableObject {
     var recentTaps: [String] { log.recentTaps }
 
     func clearTaps() { log.clearTaps() }
+
+    var recentLog: [String] { log.recent }
+
+    func clearLog() { log.clear() }
 
     /// A snapshot for the debug server and for tests.
     func status() -> [String: Any] {

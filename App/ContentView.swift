@@ -60,9 +60,29 @@ struct ContentView: View {
                     .padding(.horizontal, 24)
             }
 
+            if session.isRunning, session.phase == .confirming {
+                Button {
+                    Task { await session.cancelConfirmation() }
+                } label: {
+                    Label("إلغاء الإجراء الخطر", systemImage: "xmark.shield")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .accessibilityIdentifier("cancel-confirmation")
+                .padding(.horizontal, 24)
+            }
+
             Button {
                 Task {
-                    if session.isRunning || session.isStarting { await session.stop() } else { await session.start() }
+                    if session.isRunning || session.isStarting {
+                        await session.cancelConfirmation()
+                        await session.stop()
+                    } else {
+                        await session.start()
+                    }
                 }
             } label: {
                 Label(buttonTitle, systemImage: session.isRunning || session.isStarting ? "stop.fill" : "waveform")
