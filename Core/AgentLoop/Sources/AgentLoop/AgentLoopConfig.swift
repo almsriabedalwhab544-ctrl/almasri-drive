@@ -40,6 +40,13 @@ public struct AgentLoopConfig: Sendable {
     /// How long a tap waits for the next line of the reply, so that taps on a keypad go to the
     /// phone together. Only spent while the screen is still as the model saw it.
     public var tapGatherPause: TimeInterval
+    /// When true, ignore non-wake utterances unless they include a wake phrase ("يا مصري",
+    /// "hey stardive", ...) or are an explicit stop command. Helps distinguish authorized user
+    /// instructions from random speech. Listening still uses official iOS speech APIs and only
+    /// while the user explicitly started a session.
+    public var requireWakePhrase: Bool
+    /// When true, obvious safe commands (e.g. "افتح واتساب") run locally without a model call.
+    public var fastSimpleCommands: Bool
 
     public init(
         sequentialUtterances: Bool = false,
@@ -54,7 +61,9 @@ public struct AgentLoopConfig: Sendable {
         maxEarlyModelCalls: Int = 8,
         earlyLookLifetime: TimeInterval = 2,
         maxTapsTogether: Int = 8,
-        tapGatherPause: TimeInterval = 0.04
+        tapGatherPause: TimeInterval = 0.04,
+        requireWakePhrase: Bool = false,
+        fastSimpleCommands: Bool = false
     ) {
         self.sequentialUtterances = sequentialUtterances
         self.maxActions = maxActions
@@ -69,5 +78,7 @@ public struct AgentLoopConfig: Sendable {
         self.earlyLookLifetime = earlyLookLifetime
         self.maxTapsTogether = maxTapsTogether
         self.tapGatherPause = tapGatherPause
+        self.requireWakePhrase = requireWakePhrase
+        self.fastSimpleCommands = fastSimpleCommands
     }
 }

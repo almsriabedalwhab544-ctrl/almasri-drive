@@ -156,9 +156,9 @@ final class ConfirmationTests: XCTestCase {
 
         // The cancelled task is gone: what comes next is a fresh instruction.
         h.model.reply(.done(summary: "Opened Maps"))
-        await h.say("open Maps")
+        await h.say("hey stardive open Maps")
         await h.status("done") { $0.phase == .done && $0.label == "Done" }
-        XCTAssertEqual(h.instructions.last, "open Maps")
+        XCTAssertEqual(h.instructions.last, "hey stardive open Maps")
         XCTAssertEqual(h.phone.started.values, [])
     }
 
@@ -229,15 +229,15 @@ final class ConfirmationTests: XCTestCase {
         h.model.reply(.open(app: "Maps"), .done(summary: "Opened Maps"))
 
         await h.loop.cancelPendingConfirmation()
-        await h.say("open Maps")
+        await h.say("hey stardive open Maps")
         await h.backToListening()
         await h.loop.cancelPendingConfirmation()
 
         XCTAssertEqual(h.phone.performed.values, [.open(app: "Maps")])
         XCTAssertEqual(h.statusLines, [
             "listening Listening",
-            "thinking Thinking|open Maps",
-            "acting Opening Maps|open Maps",
+            "thinking Thinking|hey stardive open Maps",
+            "acting Opening Maps|hey stardive open Maps",
             "done Done|Opened Maps",
             "listening Listening",
         ])

@@ -21,8 +21,8 @@ final class ArabicControlTests: XCTestCase {
         ])
         let h = Harness(screen: Screens.home) { $0.sequentialUtterances = true }
         h.phone.react { $0 == .open(app: "WhatsApp") ? wa : nil }
-        h.model.reply(.open(app: "واتساب"), .done(summary: "Opened WhatsApp"))
-        await h.say("افتح واتساب")
+                h.model.reply(.open(app: "واتساب"), .done(summary: "Opened WhatsApp"))
+        await h.say("يا مصري افتح واتساب")
         await h.backToListening()
         XCTAssertEqual(h.phone.performed.values, [.open(app: "WhatsApp")])
         XCTAssertEqual(h.metrics.values.map(\.outcome), [.done])

@@ -67,6 +67,15 @@ enum LocalCommand: Equatable {
 
     private static let filler: Set<String> = ["please", "ok", "okay", "now", "just", "um", "uh"]
 
+    static func hasWakePhrase(_ utterance: String) -> Bool {
+        withoutWake(normalised(utterance)) != normalised(utterance)
+    }
+
+    /// Normalized utterance with a leading wake phrase removed.
+    static func withoutWakePhrase(_ utterance: String) -> String {
+        withoutWake(normalised(utterance))
+    }
+
     private static func withoutWake(_ words: String) -> String {
         var parts = words.split(separator: " ").map(String.init)
         // Longest wake phrases first, so "يا المصري درايف خلاص" leaves "خلاص", not "درايف خلاص".

@@ -144,7 +144,14 @@ public actor AgentLoop {
         // Explicit memory commands are handled locally and never reach the model or the phone.
         let memoryCommand = UserMemoryCommand.parse(heard)
         if memoryCommand != .none {
+            if config.requireWakePhrase, !LocalCommand.hasWakePhrase(heard) {
+                return
+            }
             handleMemoryCommand(memoryCommand)
+            return
+        }
+        if config.requireWakePhrase, !LocalCommand.hasWakePhrase(heard), LocalCommand(utterance: heard) != .stop {
+            // Session is active but this utterance is not addressed to the assistant.
             return
         }
         if config.sequentialUtterances {
@@ -173,6 +180,10 @@ public actor AgentLoop {
         // A saved shortcut replaces its trigger phrase with the instruction the user mapped it to.
         // Only applied while memory is enabled; local commands above keep priority.
         let instruction = memory?.resolveShortcut(heard) ?? heard
+        if config.fastSimpleCommands, let fast = FastSimpleCommand(utterance: LocalCommand.withoutWakePhrase(instruction)) {
+            run(fast, heard: heard)
+            return
+        }
         // Deterministic guard for clearly prohibited automation: refuse before the model is
         // asked and before any action reaches the phone.
         if let refusal = ProhibitedAutomation.refusal(for: instruction) {
@@ -272,6 +283,10 @@ public actor AgentLoop {
     public func handle(partial: String) {
         let heard = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
+        let hasWake = LocalCommand.hasWakePhrase(heard)
+        if config.requireWakePhrase, !hasWake {
+            return
+        }
         if isCountingDown {
             isCountingDown = false
             pendingUtterances.removeAll()
@@ -364,6 +379,14 @@ public actor AgentLoop {
     }
 
     // MARK: - Local commands
+
+    private func run(_ fast: FastSimpleCommand, heard: String) {
+        switch fast {
+        case .openApp(let app):
+            // Fast local path: obvious app-open requests do not need a model round trip.
+            runOnPhone(.open(app: app), heard: heard)
+        }
+    }
 
     private func run(_ command: LocalCommand, heard: String) {
         switch command {
