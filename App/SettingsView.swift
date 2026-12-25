@@ -1,3 +1,38 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: SessionController
+    @State private var showingCountdownWarning = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(KeyProvider.allCases, id: \.self) { provider in
+                        ProviderRow(provider: provider)
+                    }
+                } header: {
+                    Text("مفاتيح API")
+                } footer: {
+                    Label("Keys are stored in this iPhone’s Keychain.", systemImage: "lock.fill")
+                }
+
+                Section("النماذج") {
+                    ModelPickers()
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    NavigationLink("التفضيلات والاختصارات والتصحيحات") { UserMemoryView() }
+                        .accessibilityIdentifier("user-memory")
+                } header: {
+                    Text("الذاكرة")
+                } footer: {
+                    Text("لا شيء يُحفظ دون تفعيلك الصريح. لا أسرار ولا محادثات تلقائيًا، ويمكنك الحذف في أي وقت.")
+                }
+
                 Section {
                     Toggle("يتطلب كلمة تنبيه (يا مصري)", isOn: $session.requireWakePhrase)
                         .accessibilityIdentifier("require-wake-phrase")
@@ -35,6 +70,8 @@
                 Section("التشخيصات") {
                     NavigationLink("الضغطات الأخيرة") { RecentTapsView() }
                         .accessibilityIdentifier("recent-taps")
+                    NavigationLink("سجل العمليات") { OperationLogView() }
+                        .accessibilityIdentifier("operation-log")
                 }
             }
             .navigationTitle("الإعدادات")
