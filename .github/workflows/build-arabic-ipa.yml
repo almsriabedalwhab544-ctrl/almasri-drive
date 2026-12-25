@@ -28,15 +28,15 @@ jobs:
           set -euo pipefail
           app="$RUNNER_TEMP/stardive-build/Build/Products/Release-iphoneos/Stardive.app"
           test -d "$app/PlugIns/StardiveWidgets.appex"
-          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 8
+          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 21
           mkdir -p dist/Payload
           ditto "$app" dist/Payload/Stardive.app
-          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v8.ipa)
-          (cd dist && shasum -a 256 ALMASRI-DRIVE-v8.ipa > SHA256SUMS)
-          unzip -t dist/ALMASRI-DRIVE-v8.ipa
+          (cd dist && ditto -c -k --keepParent Payload ALMASRI-DRIVE-v21.ipa)
+          (cd dist && shasum -a 256 ALMASRI-DRIVE-v21.ipa > SHA256SUMS)
+          unzip -t dist/ALMASRI-DRIVE-v21.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ALMASRI-DRIVE-v8-unsigned
+          name: ALMASRI-DRIVE-v21-unsigned
           path: |
-            dist/ALMASRI-DRIVE-v8.ipa
+            dist/ALMASRI-DRIVE-v21.ipa
             dist/SHA256SUMS
