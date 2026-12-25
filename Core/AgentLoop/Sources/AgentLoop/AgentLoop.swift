@@ -160,6 +160,12 @@ public actor AgentLoop {
             run(command, heard: heard)
             return
         }
+        // Deterministic guard for clearly prohibited automation: refuse before the model is
+        // asked and before any action reaches the phone.
+        if let refusal = ProhibitedAutomation.refusal(for: heard) {
+            dismiss(showing: .halted("Not allowed", detail: refusal))
+            return
+        }
 
         let now = clock.now()
         if var current = assignment, !current.isSpoken, activeTurn?.assignmentID == current.id {
@@ -241,6 +247,10 @@ public actor AgentLoop {
         }
         guard LocalCommand(utterance: heard) == nil else { return }
         if config.startsWhileSpeaking, Transcript.words(heard).count >= 2 {
+            if let refusal = ProhibitedAutomation.refusal(for: heard) {
+                dismiss(showing: .halted("Not allowed", detail: refusal))
+                return
+            }
             begin(heard, isSpoken: false, at: now)
             return
         }

@@ -26,6 +26,7 @@ final class GeneralPromptTests: XCTestCase {
         XCTAssertTrue(ActionPrompt.system().contains("مش هيك"))
         XCTAssertTrue(ActionPrompt.system().contains("ذكّرني"))
         XCTAssertTrue(ActionPrompt.system().contains("Files, Photos"))
+        XCTAssertTrue(ActionPrompt.system().contains("Never automate prohibited"))
     }
 
     func testAuthoringPromptAndWritingMode() {
