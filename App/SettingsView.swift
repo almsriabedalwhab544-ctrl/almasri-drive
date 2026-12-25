@@ -25,6 +25,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink("التفضيلات والاختصارات والتصحيحات") { UserMemoryView() }
+                        .accessibilityIdentifier("user-memory")
+                } header: {
+                    Text("الذاكرة")
+                } footer: {
+                    Text("لا شيء يُحفظ دون تفعيلك الصريح. لا أسرار ولا محادثات تلقائيًا، ويمكنك الحذف في أي وقت.")
+                }
+
+                Section {
                     Toggle("تجاوز مهلة التأكيد", isOn: Binding(
                         get: { session.skipActionCountdowns },
                         set: { skip in

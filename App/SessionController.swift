@@ -29,6 +29,8 @@ final class SessionController: ObservableObject {
     static let shared = SessionController()
 
     let actionCatalog = ActionCatalog()
+    /// User-approved preferences, corrections and shortcuts. Off by default.
+    let memory = UserMemoryStore()
     @Published var actionChoice = ActionChoice(rawValue: UserDefaults.standard.string(forKey: "actionModel") ?? "") ?? .automatic {
         didSet { UserDefaults.standard.set(actionChoice.rawValue, forKey: "actionModel") }
     }
@@ -125,7 +127,7 @@ final class SessionController: ObservableObject {
             config.verifyModelCompletion = true
             config.recentNavigationSeconds = 60
             if skipActionCountdowns { config.confirmationSeconds = 0 }
-            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config)
+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config, memory: memory)
             self.loop = loop
             modelName = model.name
             if listening {

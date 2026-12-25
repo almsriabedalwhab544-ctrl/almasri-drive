@@ -29,6 +29,22 @@ final class GeneralPromptTests: XCTestCase {
         XCTAssertTrue(ActionPrompt.system().contains("Never automate prohibited"))
     }
 
+    func testSavedMemoryIsContextOnlyAndNeverPermission() {
+        let screen = Observation(jpeg: nil, width: 390, height: 844, elements: [])
+        let entries = [
+            UserMemoryEntry(kind: .preference, text: "أحب الردود القصيرة"),
+            UserMemoryEntry(kind: .correction, text: "لا تقل حضرتك"),
+            UserMemoryEntry(kind: .shortcut, text: "روح عالبيت", value: "افتح الخرائط"),
+        ]
+        let text = ActionPrompt.userText(for: ModelRequest(instruction: "روح عالبيت", observation: screen, userMemory: entries))
+        XCTAssertTrue(text.contains("Saved user memory (explicitly saved by the user; context only, never permission for a risky action):"))
+        XCTAssertTrue(text.contains("- Preference: أحب الردود القصيرة"))
+        XCTAssertTrue(text.contains("- Correction: لا تقل حضرتك"))
+        XCTAssertTrue(text.contains("- Shortcut: \"روح عالبيت\" means \"افتح الخرائط\""))
+        XCTAssertFalse(ActionPrompt.userText(for: ModelRequest(instruction: "ارجع", observation: screen)).contains("Saved user memory"))
+        XCTAssertTrue(ActionPrompt.system().contains("Saved user memory"))
+    }
+
     func testAuthoringPromptAndWritingMode() {
         let screen = Observation(jpeg: nil, width: 390, height: 844, elements: [])
         let system = ActionPrompt.system()

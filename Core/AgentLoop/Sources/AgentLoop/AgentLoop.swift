@@ -74,6 +74,8 @@ public actor AgentLoop {
     private let model: any ActionModel
     private let config: AgentLoopConfig
     private let clock: any AgentClock
+    /// Optional user-approved memory (preferences, corrections, shortcuts). Nil disables it.
+    private let memory: UserMemoryStore?
     private let statusOutput: AsyncStream<AgentStatus>.Continuation
     private let metricsOutput: AsyncStream<TaskMetrics>.Continuation
 
@@ -114,12 +116,14 @@ public actor AgentLoop {
         phone: any PhoneControl,
         model: any ActionModel,
         config: AgentLoopConfig = .init(),
-        clock: any AgentClock = SystemClock()
+        clock: any AgentClock = SystemClock(),
+        memory: UserMemoryStore? = nil
     ) {
         self.phone = phone
         self.model = model
         self.config = config
         self.clock = clock
+        self.memory = memory
         (statuses, statusOutput) = AsyncStream.makeStream()
         (metrics, metricsOutput) = AsyncStream.makeStream()
         statusOutput.yield(.listening)
@@ -137,6 +141,12 @@ public actor AgentLoop {
     public func handle(utterance: String) {
         let heard = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
+        // Explicit memory commands are handled locally and never reach the model or the phone.
+        let memoryCommand = UserMemoryCommand.parse(heard)
+        if memoryCommand != .none {
+            handleMemoryCommand(memoryCommand)
+            return
+        }
         if config.sequentialUtterances {
             if LocalCommand(utterance: heard) == .stop {
                 pendingUtterances.removeAll()
@@ -160,9 +170,12 @@ public actor AgentLoop {
             run(command, heard: heard)
             return
         }
+        // A saved shortcut replaces its trigger phrase with the instruction the user mapped it to.
+        // Only applied while memory is enabled; local commands above keep priority.
+        let instruction = memory?.resolveShortcut(heard) ?? heard
         // Deterministic guard for clearly prohibited automation: refuse before the model is
         // asked and before any action reaches the phone.
-        if let refusal = ProhibitedAutomation.refusal(for: heard) {
+        if let refusal = ProhibitedAutomation.refusal(for: instruction) {
             dismiss(showing: .halted("Not allowed", detail: refusal))
             return
         }
@@ -171,14 +184,45 @@ public actor AgentLoop {
         if var current = assignment, !current.isSpoken, activeTurn?.assignmentID == current.id {
             // A turn is already working from this sentence's partial transcript. It carries on
             // with the finished sentence; nothing is restarted.
-            current.spoken = heard
+            current.spoken = instruction
             current.isSpoken = true
             current.spokenAt = now
             assignment = current
             speechMoved()
             return
         }
-        begin(heard, isSpoken: true, at: now)
+        begin(instruction, isSpoken: true, at: now)
+    }
+
+    private func handleMemoryCommand(_ result: UserMemoryParseResult) {
+        switch result {
+        case .none:
+            return
+        case .invalid(let rejection):
+            dismiss(showing: .halted("ما انحفظ", detail: rejection.message))
+        case .save(let kind, let text, let value):
+            guard let memory, memory.isEnabled else {
+                dismiss(showing: .halted("ما انحفظ", detail: UserMemoryRejection.notEnabled.message))
+                return
+            }
+            do {
+                let entry = try memory.add(kind: kind, text: text, value: value)
+                let name: String
+                switch entry.kind {
+                case .preference: name = "تفضيل"
+                case .correction: name = "تصحيح"
+                case .shortcut: name = "اختصار"
+                }
+                let detail = entry.value.isEmpty
+                    ? "\(name): \(entry.text)"
+                    : "\(name): \(entry.text) ← \(entry.value)"
+                dismiss(showing: .halted("تم الحفظ", detail: detail))
+            } catch let rejection as UserMemoryRejection {
+                dismiss(showing: .halted("ما انحفظ", detail: rejection.message))
+            } catch {
+                dismiss(showing: .halted("ما انحفظ", detail: UserMemoryRejection.empty.message))
+            }
+        }
     }
 
     /// Starts a turn on `heard`: a correction of the current task while it accepts one,
@@ -237,6 +281,9 @@ public actor AgentLoop {
             emit(.listening)
             return
         }
+        // Do not start an early turn on an explicit memory command or a shortcut trigger; wait
+        // for the finished utterance, which handle(utterance:) handles deterministically.
+        if UserMemoryCommand.parse(heard) != .none || memory?.resolveShortcut(heard) != nil { return }
         let now = clock.now()
         if config.startsWhileSpeaking, var current = assignment, !current.isSpoken, activeTurn?.assignmentID == current.id {
             guard current.spoken != heard else { return }
@@ -529,7 +576,8 @@ public actor AgentLoop {
         }
         let request = ModelRequest(
             instruction: assignment.instruction, observation: observation, history: assignment.history,
-            sentenceUnfinished: early, recentNavigation: assignment.recentNavigation, checkingCompletion: turn.checkingCompletion
+            sentenceUnfinished: early, recentNavigation: assignment.recentNavigation, checkingCompletion: turn.checkingCompletion,
+            userMemory: memory?.promptEntries() ?? []
         )
         turn.metrics.modelCalls += 1
         if early { turn.metrics.earlyModelCalls += 1 }

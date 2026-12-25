@@ -189,14 +189,18 @@ public struct ModelRequest: Sendable {
     public var recentNavigation: String?
     /// A model claimed completion before an observation of its last action.
     public var checkingCompletion: Bool
+    /// Explicitly user-saved preferences, corrections and shortcuts (empty when persistence is
+    /// off). Context only; never an authorization for a risky action.
+    public var userMemory: [UserMemoryEntry]
 
-    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false, recentNavigation: String? = nil, checkingCompletion: Bool = false) {
+    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false, recentNavigation: String? = nil, checkingCompletion: Bool = false, userMemory: [UserMemoryEntry] = []) {
         self.instruction = instruction
         self.observation = observation
         self.history = history
         self.sentenceUnfinished = sentenceUnfinished
         self.recentNavigation = recentNavigation
         self.checkingCompletion = checkingCompletion
+        self.userMemory = userMemory
     }
 }
 

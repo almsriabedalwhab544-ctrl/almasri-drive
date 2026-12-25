@@ -366,6 +366,7 @@ final class Harness: @unchecked Sendable {
         screen: Observation = Screens.home,
         manualClock: Bool = false,
         loopClock: (any AgentClock)? = nil,
+        memory: UserMemoryStore? = nil,
         configure: (inout AgentLoopConfig) -> Void = { _ in }
     ) {
         clock = TestClock(manual: manualClock)
@@ -378,7 +379,7 @@ final class Harness: @unchecked Sendable {
         config.maxTapsTogether = 1
         config.tapGatherPause = 0
         configure(&config)
-        let loop = AgentLoop(phone: phone, model: model, config: config, clock: loopClock ?? clock)
+        let loop = AgentLoop(phone: phone, model: model, config: config, clock: loopClock ?? clock, memory: memory)
         self.loop = loop
         let statuses = statuses, metrics = metrics
         collectors = [
