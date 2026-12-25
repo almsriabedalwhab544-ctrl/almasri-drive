@@ -53,6 +53,21 @@ final class ChatCompletionsActionModelTests: XCTestCase {
         }
     }
 
+    func testCloudflareIndependentBudgetAndThinking() throws {
+        for budget in CloudflareOutputBudget.allCases {
+            for thinking in [false, true] {
+                let model = ChatCompletionsActionModel(.init(endpoint: URL(string: "https://example.test/v1/chat/completions")!, apiKey: key, model: "gemma", extraBody: budget.extraBody(thinking: thinking)))
+                let json = try body(of: model.makeURLRequest(for: .init(instruction: "Open Calculator", observation: screen)))
+                XCTAssertEqual(json["max_completion_tokens"] as? Int, budget.rawValue)
+                XCTAssertEqual(json["chat_template_kwargs"] as? [String: Bool], ["enable_thinking": thinking])
+                XCTAssertEqual(json["store"] as? Bool, false)
+            }
+        }
+        XCTAssertEqual(CloudflareOutputBudget.standard.recovery, .expanded)
+        XCTAssertEqual(CloudflareOutputBudget.expanded.recovery, .expanded)
+        XCTAssertEqual(CloudflareOutputBudget.large.recovery, .large)
+    }
+
     func testOpenRouterMaxEffortBudget() throws {
         let model = ChatCompletionsActionModel.openRouterModel(id: "example/vision", apiKey: key, effort: "max")
         let json = try body(of: model.makeURLRequest(for: .init(instruction: "Open Calculator", observation: screen)))

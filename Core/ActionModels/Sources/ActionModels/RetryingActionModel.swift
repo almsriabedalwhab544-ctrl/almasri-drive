@@ -12,12 +12,15 @@ public struct RetryingActionModel: ActionModel {
     public let model: any ActionModel
     /// Extra attempts after the first.
     public let retries: Int
+    /// Optional differently configured instance of the same provider, used only after an empty reply.
+    public let recovery: (any ActionModel)?
 
     public var name: String { model.name }
 
-    public init(_ model: any ActionModel, retries: Int = 1) {
+    public init(_ model: any ActionModel, retries: Int = 1, recovery: (any ActionModel)? = nil) {
         self.model = model
         self.retries = max(0, retries)
+        self.recovery = recovery
     }
 
     public func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
@@ -39,7 +42,9 @@ public struct RetryingActionModel: ActionModel {
         while true {
             var emittedAction = false
             do {
-                for try await event in model.actions(for: request) {
+                try Task.checkCancellation()
+                let attemptModel = attempt == 0 ? model : (recovery ?? model)
+                for try await event in attemptModel.actions(for: request) {
                     if case .action = event { emittedAction = true }
                     emit(event)
                 }

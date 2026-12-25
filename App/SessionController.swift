@@ -37,6 +37,9 @@ final class SessionController: ObservableObject {
     @Published var cloudflareThinking = CloudflareThinking(rawValue: UserDefaults.standard.string(forKey: "cloudflareThinking") ?? "") ?? .off {
         didSet { UserDefaults.standard.set(cloudflareThinking.rawValue, forKey: "cloudflareThinking") }
     }
+    @Published var cloudflareOutputBudget = CloudflareOutputBudget(rawValue: UserDefaults.standard.integer(forKey: "cloudflareOutputBudget")) ?? .standard {
+        didSet { UserDefaults.standard.set(cloudflareOutputBudget.rawValue, forKey: "cloudflareOutputBudget") }
+    }
     @Published var voiceChoice = VoiceChoice(rawValue: UserDefaults.standard.string(forKey: "voiceModel") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(voiceChoice.rawValue, forKey: "voiceModel")
@@ -259,11 +262,18 @@ final class SessionController: ObservableObject {
         if actionChoice.isCloudflare {
             guard let key = SecretStore.get(.cloudflare) else { throw Failure.missingKey("Cloudflare") }
             guard let endpoint = CloudflareSettings.endpoint else { throw Failure.missingKey("Cloudflare Account ID") }
+            let thinking = cloudflareThinking != .off
+            let budget = cloudflareOutputBudget
             let config = ChatCompletionsActionModel.Configuration(
                 endpoint: endpoint, apiKey: key, model: CloudflareSettings.model,
-                name: "Cloudflare Gemma 4", extraBody: cloudflareThinking.extraBody,
-                timeout: cloudflareThinking.timeout)
-            return logged(ChatCompletionsActionModel(config))
+                name: "Cloudflare Gemma 4", extraBody: budget.extraBody(thinking: thinking),
+                timeout: thinking ? 30 : 20)
+            var recovery = config
+            recovery.name = "Cloudflare Gemma 4 (recovery: thinking off)"
+            recovery.extraBody = budget.recovery.extraBody(thinking: false)
+            recovery.timeout = 20
+            return RetryingActionModel(logged(ChatCompletionsActionModel(config)),
+                                       recovery: logged(ChatCompletionsActionModel(recovery)))
         }
         let primary: (any ActionModel)?
         let secondary: (any ActionModel)?

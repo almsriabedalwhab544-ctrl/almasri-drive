@@ -65,20 +65,22 @@ struct ActionModelPicker: View {
 
     private var cloudflareThinkingPreferences: some View {
         Section {
-            Picker(selection: $session.cloudflareThinking) {
-                ForEach(CloudflareThinking.allCases, id: \.self) { level in
-                    Text(level == .off ? "Off" : effortTitle(level.rawValue)).tag(level)
-                }
-            } label: {
+            Toggle(isOn: Binding(get: { session.cloudflareThinking != .off },
+                                 set: { session.cloudflareThinking = $0 ? .minimal : .off })) {
                 Label("التفكير", systemImage: "brain")
             }
-            .pickerStyle(.menu)
             .accessibilityIdentifier("cloudflare-thinking")
-            LabeledContent("ميزانية الإخراج", value: String(session.cloudflareThinking.maxCompletionTokens))
+            Picker("ميزانية الإخراج", selection: $session.cloudflareOutputBudget) {
+                ForEach(CloudflareOutputBudget.allCases, id: \.self) { budget in
+                    Text(String(budget.rawValue)).tag(budget)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("cloudflare-output-budget")
         } header: {
             Text("Cloudflare · Gemma 4")
         } footer: {
-            Text("Gemma يدعم تشغيل التفكير وإيقافه. المستويات تحدد سقف الرموز الإجمالي للتفكير والإجابة، وليس درجات تفكير أصلية. المستويات الأعلى قد تكون أبطأ وتستهلك الحصة أسرع.")
+            Text("ميزانية الإخراج مستقلة عن مفتاح التفكير، وتشمل التفكير والإجابة. ابدأ بـ2048 والتفكير مطفأ. عند رد ناقص دون أي إجراء، يحاول التطبيق مرة واحدة بنفس النموذج مع إيقاف التفكير وميزانية أكبر؛ لا يكرر الإجراءات التي قد نُفّذت.")
         }
     }
 

@@ -42,6 +42,26 @@ final class RetryingActionModelTests: XCTestCase {
         XCTAssertEqual(model.calls, 1)
     }
 
+    func testTokenLimitRecoversOnceWithAlternateConfiguration() async throws {
+        let limited = ActionModelError.badReply("the token limit (max_tokens) ended the reply before any action")
+        let primary = FakeModel(.fail([], limited))
+        let recovery = FakeModel(.events(reply))
+        let events = try await collect(RetryingActionModel(primary, recovery: recovery))
+        XCTAssertEqual(events, reply)
+        XCTAssertEqual(primary.calls, 1)
+        XCTAssertEqual(recovery.calls, 1)
+    }
+
+    func testNoRecoveryAfterActionOrRateLimit() async {
+        for (events, error) in [([ModelEvent.action(.tap(element: 1))], empty), ([], ActionModelError.rateLimited(retryAfter: 5, message: "slow down"))] {
+            let primary = FakeModel(.fail(events, error))
+            let recovery = FakeModel(.events(reply))
+            await assertThrows(RetryingActionModel(primary, recovery: recovery), error)
+            XCTAssertEqual(primary.calls, 1)
+            XCTAssertEqual(recovery.calls, 0)
+        }
+    }
+
     func testItKeepsTheWrappedModelsName() {
         XCTAssertEqual(RetryingActionModel(FakeModel(.events(reply), name: "inkling-2-small")).name, "inkling-2-small")
     }

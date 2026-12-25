@@ -30,3 +30,18 @@ public enum CloudflareThinking: String, CaseIterable, Sendable {
          "store": false, "chat_template_kwargs": ["enable_thinking": .bool(self != .off)]]
     }
 }
+
+/// Independent cap for the combined thinking and answer tokens supported by Gemma.
+public enum CloudflareOutputBudget: Int, CaseIterable, Sendable {
+    case standard = 2048
+    case expanded = 4096
+    case large = 8192
+
+    public func extraBody(thinking: Bool) -> [String: JSONValue] {
+        ["max_completion_tokens": .integer(rawValue), "temperature": 0.1,
+         "store": false, "chat_template_kwargs": ["enable_thinking": .bool(thinking)]]
+    }
+
+    /// One recovery attempt, still on the same provider, with thinking disabled.
+    public var recovery: CloudflareOutputBudget { self == .large ? .large : .expanded }
+}
