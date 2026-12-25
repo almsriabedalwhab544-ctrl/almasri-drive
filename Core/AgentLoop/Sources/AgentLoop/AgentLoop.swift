@@ -559,10 +559,12 @@ public actor AgentLoop {
         do {
             while let event = try await reply.next() {
                 try Task.checkCancellation()
-                guard case .action(let action) = event else {
+                guard case .action(let emitted) = event else {
                     if case .finished(let timing) = event { turn.metrics.modelTimings.append(timing) }
                     continue
                 }
+                // Common Jordanian-Arabic app names are resolved to the names the runner knows.
+                let action = AppNames.canonical(emitted)
                 // After `done` the reply is read to its end only to collect its timing.
                 if turn.isDone { continue }
                 if turn.firstEmittedAt == nil { turn.firstEmittedAt = clock.now() }

@@ -23,6 +23,9 @@ final class GeneralPromptTests: XCTestCase {
         XCTAssertTrue(ActionPrompt.system().contains("اكتب رقم <digits>"))
         XCTAssertTrue(ActionPrompt.system().contains("افتح محادثة فلان على واتساب"))
         XCTAssertTrue(ActionPrompt.system().contains("لا ترسل"))
+        XCTAssertTrue(ActionPrompt.system().contains("مش هيك"))
+        XCTAssertTrue(ActionPrompt.system().contains("ذكّرني"))
+        XCTAssertTrue(ActionPrompt.system().contains("Files, Photos"))
     }
 
     func testAuthoringPromptAndWritingMode() {

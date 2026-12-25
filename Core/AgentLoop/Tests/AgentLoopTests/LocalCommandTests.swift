@@ -27,6 +27,19 @@ final class LocalCommandTests: XCTestCase {
         XCTAssertNil(LocalCommand(utterance: "لا توقف"))
     }
 
+    func testJordanianCommandsFoldDialectSpellingAndWakePhrases() {
+        XCTAssertEqual(LocalCommand(utterance: "يا مصري وقّف"), .stop)
+        XCTAssertEqual(LocalCommand(utterance: "يا المصري درايف خلاص"), .stop)
+        XCTAssertEqual(LocalCommand(utterance: "بس"), .stop)
+        XCTAssertEqual(LocalCommand(utterance: "كفى"), .stop)
+        XCTAssertEqual(LocalCommand(utterance: "روح عالرئيسية"), .home)
+        XCTAssertEqual(LocalCommand(utterance: "رجعني للرئيسية"), .home)
+        XCTAssertEqual(LocalCommand(utterance: "انزل"), .scrollDown)
+        XCTAssertEqual(LocalCommand(utterance: "اطلع لفوق"), .scrollUp)
+        XCTAssertNil(LocalCommand(utterance: "نزّل شوي"), "follow-up scrolling stays on the model path")
+        XCTAssertNil(LocalCommand(utterance: "اطلع من التطبيق"))
+    }
+
     func testACommandInsideALongerInstructionIsNotLocal() {
         for utterance in ["stop the timer", "cancel my alarm for tomorrow", "scroll down and tap Save", "go home and open Maps",
                           "open the Home app", "don't stop", "go back", "back", "please", ""] {

@@ -1,4 +1,6 @@
 > **ALMASRI DRIVE** is an independent experimental Arabic-language fork of Stardive v0.1.0-beta.2. See [changes](ARABIC-CHANGES.md). Original upstream credits and Apache-2.0 license are preserved. It is not an official release of Stardive or OpenAI.
+>
+> **Known iOS limits (do not overstate support):** iOS provides no public API for capturing another app's internal/system audio (`system audio capture`); optional "listen to app audio" is only possible through supported routes the user enables (e.g. speaker/microphone or supported Media Capture routes), never silently. The microphone cannot be started from the background without the app being in front and the user starting a session; Live Activities, haptics and Shortcuts remain governed by iOS. There is no universal "back" action in iOS, so "رجّعني" is handled by the model using visible Back controls. Jordanian dialect recognition quality depends on the selected speech provider and Apple locale; mock tests on Linux do not prove iPhone, iCTRL, Deepgram or third-party app behaviour.
 
 # <a name="stardive"></a>![Stardive](docs/images/horizon.jpg)
 
