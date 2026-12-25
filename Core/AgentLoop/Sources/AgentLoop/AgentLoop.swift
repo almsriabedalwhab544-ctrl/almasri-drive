@@ -645,6 +645,24 @@ public actor AgentLoop {
                         record(CompletedStep(action: action, outcome: conflict), for: turn.assignmentID)
                         return touchedPhone ? .lookAgain(afterTouching: true) : .askAgain
                     }
+                    var sendsComposed = false
+                    if let writing = WritingIntent(instruction: heard(in: turn)), writing.mode == .compose,
+                       let what = ContentWriting.sendKind(of: action, in: observation) {
+                        let refusal: String
+                        if !writing.permitsSending {
+                            refusal = "Stopped before \(what): the user asked for composed text without sending or publishing it."
+                        } else if turn.didSendComposed {
+                            refusal = "Stopped before \(what) again: the composed text was already sent or published once."
+                        } else {
+                            refusal = ""
+                            sendsComposed = true
+                        }
+                        if !refusal.isEmpty {
+                            record(CompletedStep(action: action, target: observation.target(of: action)?.label ?? "",
+                                                outcome: "blocked: \(refusal)"), for: turn.assignmentID)
+                            throw TaskFailure.phone(refusal)
+                        }
+                    }
                     let risk = announcedRisk ?? RiskGate.risk(of: action, in: observation)
                     if turn.checkingCompletion && turn.didAttemptRiskyAction && risk != nil {
                         throw TaskFailure.phone("Stopped before repeating an action that may already have committed.")
@@ -656,6 +674,7 @@ public actor AgentLoop {
                         try await countDown(to: risk)
                     }
                     if risk != nil { turn.didAttemptRiskyAction = true }
+                    if sendsComposed { turn.didSendComposed = true }
                     announcedRisk = nil
                     // Taps that follow in the same reply go to the phone with this one, as
                     // long as each would have been performed anyway: see `tapsTogether`.
@@ -1013,6 +1032,8 @@ private struct Turn: Sendable {
     var isDone = false
     var checkingCompletion = false
     var didAttemptRiskyAction = false
+    /// Whether a send-like action was already performed for an authoring request.
+    var didSendComposed = false
 }
 
 /// A look at the screen taken while the user was still speaking.
